@@ -34,6 +34,7 @@ export const groups: { title: string; items: MenuItem[] }[] = [
   ] },
   { title: '시스템 관리', items: [
     { label: '임직원 명단', path: '/employees', icon: Users, description: '명단 파일과 수신자 매핑 정보를 관리합니다.', columns: ['명단 파일', '등록 일시', '매핑 상태'] },
+    { label: '인사정보 연동', path: '/hr-integration', icon: Database, description: '승인된 JDBC Driver와 인사정보 조회 설정을 관리합니다.' },
     { label: 'API 연동 설정', path: '/integrations', icon: Plug, description: 'Mock 및 Real 연결 설정과 수동 API 테스트', columns: ['연동 대상', '방식', '상태'] },
     { label: '메일 발송 설정', path: '/delivery', icon: Send, description: '현재 개발 환경에서는 메일을 발송할 수 없습니다.', columns: ['발송 방식', '사용 상태'] },
     { label: '시스템 진단 및 로그', path: '/diagnostics', icon: Stethoscope, description: '실행 상태와 마스킹된 로그 조회' },

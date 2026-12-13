@@ -6,7 +6,7 @@ test('백엔드 연결 및 전체 메뉴 이동', async ({ page }) => {
   await page.goto('/')
   expect(await (await health).json()).toEqual({ status: 'ok' })
   await expect(page.getByText('API 연결됨')).toBeVisible()
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(18)
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(19)
   for (const item of groups.flatMap(group => group.items)) {
     await page.getByRole('link', { name: item.label, exact: true }).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.label)
@@ -86,4 +86,17 @@ test('QRadar에서 조회한 API Version을 선택 설정에 적용', async ({ p
   await page.getByRole('button', { name: '닫기' }).click()
   await versions.selectOption('34.6')
   await expect(page.getByRole('textbox', { name: 'API Version' })).toHaveValue('34.6')
+})
+
+test('인사정보 JDBC 연결은 기본 비활성화', async ({ page }) => {
+  const outboundRequests: string[] = []
+  page.on('request', request => {
+    if (/\/api\/v1\/hr\/(test|query-test)$/.test(request.url())) outboundRequests.push(request.url())
+  })
+  await page.goto('/hr-integration')
+  await expect(page.getByRole('heading', { name: '인사정보 연동' })).toBeVisible()
+  await expect(page.getByText('연결 시험은 기본 비활성화되어 있습니다. 실제 회사 DB에 연결하지 마세요.')).toBeVisible()
+  await expect(page.getByRole('button', { name: '연결 시험' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'SQL 시험' })).toBeDisabled()
+  expect(outboundRequests).toEqual([])
 })

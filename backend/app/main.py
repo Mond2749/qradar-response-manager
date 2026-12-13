@@ -5,7 +5,7 @@ from threading import Lock
 
 from fastapi import FastAPI
 
-from .api.v1 import router, diagnostic
+from .api.v1 import router, diagnostic, hr
 from . import diagnostics
 from .core.config import Settings
 from .core.errors import register_handlers
@@ -31,6 +31,8 @@ def create_app(settings: Settings) -> FastAPI:
         logging.getLogger("qrm.api").warning("로그 폴더 쓰기 권한 확인 필요")
     app.state.settings = settings
     app.state.empty_profile = os.getenv("QRM_PROFILE") == "empty"
+    app.state.hr_connection = hr.ConnectionSettings()
+    app.state.hr_driver_root = hr.driver_root(settings)
     # 수집/소명/기존 Mock 테스트 경로에는 Real 클라이언트를 주입하지 않는다.
     app.state.qradar = create_client("mock", demo=True)
     app.state.connection = Options.from_env(settings)

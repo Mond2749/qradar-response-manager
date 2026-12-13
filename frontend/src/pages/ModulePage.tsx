@@ -9,6 +9,7 @@ import { Responses, ResponseHistory } from './Responses'
 import { Detections } from './Detections'
 import { Employees } from './Employees'
 import { Templates } from './Templates'
+import { HrIntegration } from './HrIntegration'
 import '../modules.css'
 import type { MenuItem } from '../navigation'
 
@@ -25,6 +26,7 @@ export function ModulePage({ item }: { item: MenuItem }) {
     case '/integrations': return <Integration/>
     case '/rules': return <Rules/>
     case '/employees': return <Employees/>
+    case '/hr-integration': return <HrIntegration/>
     case '/detections': return <Detections/>
     case '/responses': return <Responses/>
     case '/history': return <ResponseHistory/>
