@@ -40,7 +40,7 @@ type Report = {
   calls: { method: string; path: string; status: number }[]
 }
 
-function Diagnostics({ options }: { options: Options }) {
+function Diagnostics({ options, onVersions }: { options: Options; onVersions: (versions: string[]) => void }) {
   const [kind, choose] = useState<Kind>('auth')
   const [result, show] = useState<Report>()
   const [offset, page] = useState(0)
@@ -62,6 +62,7 @@ function Diagnostics({ options }: { options: Options }) {
         user_id: data.get('user_id') || null, source_ip: data.get('source_ip') || null,
       })
       show(report)
+      if (kind === 'auth') onVersions(options.mode === 'real' ? report.versions ?? [] : [])
       return ''
     })
   }
@@ -162,6 +163,8 @@ function Preflight({ options }: { options: Options }) {
 
 function Console({ initial }: {initial: Options}) {
   const [options, setOptions] = useState(initial)
+  const [version, setVersion] = useState(initial.version)
+  const [supportedVersions, setSupportedVersions] = useState<string[]>([])
   const [dirty, change] = useState(false)
   const action = useAction()
   function save(event: FormEvent<HTMLFormElement>) {
@@ -170,7 +173,7 @@ function Console({ initial }: {initial: Options}) {
     const value = (key: string) => String(form.get(key) ?? '').trim()
     void action.run(async () => {
       const data = {
-        mode:value('mode'), base_url:value('base_url'), version:value('version'),
+        mode:value('mode'), base_url:value('base_url'), version,
         token: form.has('clear_token') ? '' : value('token') || undefined,
         ca_pem: form.has('clear_ca') ? '' : value('ca_pem') || undefined,
         verify_ssl:form.has('verify_ssl'), auto_collect:form.has('auto_collect'),
@@ -193,10 +196,18 @@ function Console({ initial }: {initial: Options}) {
         <h2><Settings2 size={18}/>QRadar 연결</h2>
         <form onSubmit={save} key={action.revision} autoComplete="off" onChange={() => change(true)}>
           <div className="fields">
-            <label>연동 모드<select name="mode" defaultValue={options.mode}>
+            <label>연동 모드<select name="mode" defaultValue={options.mode} onChange={() => setSupportedVersions([])}>
               <option value="mock">Mock</option><option value="real">Real</option></select></label>
-            <label>API Version<input name="version" defaultValue={options.version} placeholder="버전 확인 후 입력"/></label>
+            <label>API Version<input name="version" value={version} onChange={e => setVersion(e.target.value)} placeholder="버전 확인 후 입력"/></label>
           </div>
+          {supportedVersions.length > 0 && <label>지원 API Version 선택
+            <select aria-label="지원 API Version 선택" defaultValue="" onChange={e => {
+              if (e.target.value) setVersion(e.target.value)
+            }}>
+              <option value="">지원 버전 목록</option>
+              {supportedVersions.map(item => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>}
           <label>Console Base URL<input name="base_url" defaultValue={options.base_url} placeholder="https://console.example.invalid"/></label>
           <label>SEC API Token<input name="token" type="password" autoComplete="new-password" placeholder={options.has_token ? '등록됨 · 같은 주소에서는 유지' : '환경변수 또는 임시 입력'}/></label>
           {options.has_token && <label className="check"><input type="checkbox" name="clear_token"/>저장된 토큰 지우기</label>}
@@ -221,7 +232,7 @@ function Console({ initial }: {initial: Options}) {
       <div className="min-w-0">
         <div className="feedback flex gap-2 items-center mb-4"><ShieldCheck size={18}/>응답 본문은 저장하지 않습니다. 진단 로그에 상태와 건수만 남깁니다. 선택 등록한 룰과 로그소스는 로컬 DB에 남습니다.</div>
         {dirty ? <section className="panel connection">설정을 적용한 뒤 테스트하세요.</section> :
-          <Diagnostics key={action.revision} options={options}/>}
+          <Diagnostics key={action.revision} options={options} onVersions={setSupportedVersions}/>}
         <Preflight options={options}/>
       </div>
     </div>

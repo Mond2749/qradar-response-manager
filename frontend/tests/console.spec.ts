@@ -56,3 +56,21 @@ test('잘못된 응답 표시 및 연결 재확인', async ({ page }) => {
   await page.getByText('API 연결 실패').click()
   await expect(page.getByText('API 연결됨')).toBeVisible()
 })
+
+test('QRadar에서 조회한 API Version을 선택 설정에 적용', async ({ page }) => {
+  await page.route('**/api/v1/integration/settings', route => route.fulfill({ json: {
+    mode: 'real', base_url: 'https://console.example.invalid', version: '', has_token: true,
+    has_ca: false, verify_ssl: true, auto_collect: false, connect_timeout: 5,
+    search_timeout: 30, max_rows: 10, max_minutes: 60, interval_minutes: 60,
+  } }))
+  await page.route('**/api/v1/integration/probe', route => route.fulfill({ json: {
+    path: '/api/help/versions', success: true, http_status: 200, count: 2,
+    fields: [], elapsed_ms: 12, versions: ['34.5', '34.6'], calls: [],
+  } }))
+  await page.goto('/integrations')
+  await page.getByRole('button', { name: 'Real 테스트 실행' }).click()
+  const versions = page.getByLabel('지원 API Version 선택')
+  await expect(versions).toBeVisible()
+  await versions.selectOption('34.6')
+  await expect(page.getByRole('textbox', { name: 'API Version' })).toHaveValue('34.6')
+})
