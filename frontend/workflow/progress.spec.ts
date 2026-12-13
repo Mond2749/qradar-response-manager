@@ -76,9 +76,40 @@ test('전체 통계 카드와 소명 검색 조건 연결', async ({page}) => {
   await page.getByRole('combobox',{name:'정책'}).selectOption('1')
   await page.getByRole('searchbox').fill('demo-a')
   await expect(page.locator('tbody tr').filter({hasText:'#7001'})).toHaveCount(1)
-  await page.getByLabel('탐지 종료일').fill('2000-01-01')
+  await page.getByLabel('종료일 (KST)').fill('2000-01-01')
   await expect(page.locator('tbody input[type=checkbox]')).toHaveCount(0)
   await page.reload()
-  await expect(page.getByLabel('탐지 종료일')).toHaveValue('2000-01-01')
+  await expect(page.getByLabel('종료일 (KST)')).toHaveValue('2000-01-01')
   await expect(page.getByRole('combobox',{name:'정책'})).toHaveValue('1')
+})
+
+test('KST 날짜 기준, 빠른 기간과 소명 이력 복합검색', async ({page}) => {
+  const offenseId = 987654
+  const created = await page.request.post('/api/v1/offenses/scenario', {
+    data: {offense_id:offenseId, rule_id:3101, source_id:1},
+  })
+  expect(created.ok()).toBeTruthy()
+  const subjects = await (await page.request.get(`/api/v1/offenses/${offenseId}`)).json()
+  const subject = subjects.subjects[0]
+  const changed = await page.request.patch('/api/v1/subjects/progress', {
+    data: {
+      targets: [{id:subject.id, version:subject.progress_version}],
+      progress: '소명 진행 중',
+      reason: '날짜 필터 합성 시험',
+    },
+  })
+  expect(changed.ok()).toBeTruthy()
+
+  await page.goto(`/responses?q=${offenseId}`)
+  const matching = page.locator('tbody tr').filter({hasText:`#${offenseId}`})
+  await expect(matching).toHaveCount(1)
+  await page.getByLabel('날짜 기준').selectOption('requested_at')
+  await page.getByLabel('빠른 기간').selectOption('today')
+  await expect(matching).toHaveCount(0)
+  await page.getByLabel('날짜 기준').selectOption('detected_at')
+  await expect(matching).toHaveCount(1)
+  await page.getByRole('link', {name:'변경 이력'}).click()
+  await page.getByRole('searchbox').fill(String(offenseId))
+  await expect(page.locator('.case-log tbody tr')).toHaveCount(1)
+  await expect(page.locator('.case-log tbody')).toContainText('날짜 필터 합성 시험')
 })

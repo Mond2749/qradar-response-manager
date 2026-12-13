@@ -123,6 +123,7 @@ class Subject(Base):
     status: Mapped[str]  # 명단 이메일 매핑 결과
     progress: Mapped[str] = mapped_column(default="소명 대기", server_default="소명 대기", index=True)
     progress_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_comment: Mapped[str] = mapped_column(default="", server_default="")
     response_text: Mapped[str] = mapped_column(default="", server_default="")

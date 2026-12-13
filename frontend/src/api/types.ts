@@ -81,6 +81,10 @@ export interface Subject extends Employee {
   progress: Progress
   progress_version: number
   completed_at: string | null
+  requested_at: string | null
+  first_completed_at: string | null
+  last_completed_at: string | null
+  last_status_changed_at: string | null
   service_id: number
   policy_id: number
   id: number

@@ -1,14 +1,15 @@
 """로컬 소명 업무만 변경한다. QRadar와 메일 계층에는 의존하지 않는다."""
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 
 from ...database import DB
-from ...models import PROGRESS_STATES, Offense, ProgressHistory, Subject
+from ...models import PROGRESS_STATES, Offense, Policy, ProgressHistory, Subject
 
 router = APIRouter(prefix="/subjects", tags=["소명 진행 상태"])
+KST = timezone(timedelta(hours=9))
 
 
 class Target(BaseModel):
@@ -79,11 +80,48 @@ def change_progress(data: Change, db: DB):
 
 
 @router.get("/history")
-def history(db: DB, subject_id: int | None = None):
-    query = (select(ProgressHistory, Subject).join(Subject).join(Offense, Subject.offense_id == Offense.id)
-             .where(Offense.status == "수집 완료").order_by(ProgressHistory.id.desc()))
+def history(db: DB, subject_id: int | None = None, start: date | None = None, end: date | None = None,
+            q: str = "", sort: str = "changed_at", direction: str = "desc"):
+    query = (select(ProgressHistory, Subject).join(Subject).join(
+        Offense, Subject.offense_id == Offense.id
+    ).join(Policy, Subject.policy_id == Policy.id)
+             .where(Offense.status == "수집 완료"))
+    if start and end and start > end:
+        raise HTTPException(422, "시작일이 종료일보다 늦습니다.")
+    if start:
+        query = query.where(ProgressHistory.changed_at >= datetime.combine(start, time.min, KST).astimezone(timezone.utc))
+    if end:
+        query = query.where(ProgressHistory.changed_at < datetime.combine(
+            end + timedelta(days=1), time.min, KST
+        ).astimezone(timezone.utc))
+    if q.strip():
+        term = q.strip().removeprefix("#")
+        query = query.where(or_(
+            cast(Subject.offense_id, String).icontains(term, autoescape=True),
+            Subject.user_id.icontains(term, autoescape=True),
+            Subject.user_name.icontains(term, autoescape=True),
+            ProgressHistory.previous.icontains(term, autoescape=True),
+            ProgressHistory.current.icontains(term, autoescape=True),
+            ProgressHistory.reason.icontains(term, autoescape=True),
+            ProgressHistory.actor.icontains(term, autoescape=True),
+            Policy.name.icontains(term, autoescape=True),
+        ))
     if subject_id is not None:
         query = query.where(Subject.id == subject_id)
+    sort_columns = {
+        "changed_at": ProgressHistory.changed_at,
+        "offense_id": Subject.offense_id,
+        "user_id": Subject.user_id,
+        "user_name": Subject.user_name,
+        "current": ProgressHistory.current,
+    }
+    if sort not in sort_columns or direction not in ("asc", "desc"):
+        raise HTTPException(422, "정렬 기준을 확인하세요.")
+    column = sort_columns[sort]
+    query = query.order_by(
+        column.asc() if direction == "asc" else column.desc(),
+        ProgressHistory.id.desc(),
+    )
     return [{
         "id": item.id, "subject_id": case.id, "offense_id": case.offense_id,
         "policy_id": case.policy_id, "policy": case.config.get("name"), "user_id": case.user_id,

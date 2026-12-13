@@ -8,7 +8,9 @@ from sqlalchemy import String, cast, func, or_, select
 from ...collection import collect, identify
 from ...database import DB, require
 from ...qradar.mock import MockQRadarClient, SCENARIOS
-from ...models import PROGRESS_STATES, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution
+from ...models import (
+    PROGRESS_STATES, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution, ProgressHistory,
+)
 
 router = APIRouter(tags=["탐지 및 소명 대상자"])
 KST = timezone(timedelta(hours=9))
@@ -121,11 +123,43 @@ def offenses(db: DB, start: date | None = None, end: date | None = None,
 
 
 def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_id=None,
-                 start=None, end=None, q=""):
+                 start=None, end=None, q="", date_by="detected_at", sort="detected_at",
+                 direction="desc"):
     count = select(func.count(LogRow.id)).where(LogRow.subject_id == Subject.id).scalar_subquery()
     system = func.coalesce(Subject.config["service_id"].as_integer(), Policy.service_id)
-    query = (select(Subject, Offense, count, system).select_from(Subject).join(Offense).join(Policy, Subject.policy_id == Policy.id)
-             .where(Offense.status == "수집 완료").order_by(Subject.id))
+    completed = select(func.max(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == Subject.id, ProgressHistory.current == "소명 완료"
+    ).scalar_subquery()
+    first_completed = select(func.min(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == Subject.id, ProgressHistory.current == "소명 완료"
+    ).scalar_subquery()
+    last_status_change = select(func.max(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == Subject.id, ProgressHistory.previous != ProgressHistory.current
+    ).scalar_subquery()
+    latest_completed = func.coalesce(completed, Subject.completed_at)
+    date_columns = {
+        "detected_at": Offense.detected_at,
+        "requested_at": Subject.requested_at,
+        "completed_at": latest_completed,
+        "status_changed_at": last_status_change,
+    }
+    if date_by not in date_columns:
+        raise HTTPException(422, "날짜 기준을 확인하세요.")
+    sort_columns = {
+        **date_columns,
+        "offense_id": Subject.offense_id,
+        "user_id": Subject.user_id,
+        "user_name": Subject.user_name,
+        "progress": Subject.progress,
+        "policy": Policy.name,
+    }
+    if sort not in sort_columns or direction not in ("asc", "desc"):
+        raise HTTPException(422, "정렬 기준을 확인하세요.")
+    query = (select(Subject, Offense, count, system,
+                    func.coalesce(first_completed, Subject.completed_at),
+                    latest_completed, last_status_change)
+             .select_from(Subject).join(Offense).join(Policy, Subject.policy_id == Policy.id)
+             .where(Offense.status == "수집 완료"))
     if progress == "미완료":
         query = query.where(Subject.progress.not_in(("소명 완료", "소명 제외")))
     elif progress:
@@ -135,7 +169,8 @@ def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_
     if q.strip():
         term = q.strip().removeprefix("#")
         query = query.where(or_(*(col.icontains(term, autoescape=True) for col in (
-            cast(Subject.offense_id, String), Subject.user_id, Subject.user_name, Subject.progress))))
+            cast(Subject.offense_id, String), Subject.user_id, Subject.user_name, Subject.email,
+            Subject.progress, Subject.status, Policy.name))))
     if service_id is not None:
         query = query.where(system == service_id)
     if policy_id is not None:
@@ -143,25 +178,62 @@ def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_
     if start and end and start > end:
         raise HTTPException(422, "시작일이 종료일보다 늦습니다.")
     if start:
-        query = query.where(Offense.detected_at >= datetime.combine(start, time.min, KST).astimezone(timezone.utc))
+        query = query.where(date_columns[date_by] >= datetime.combine(start, time.min, KST).astimezone(timezone.utc))
     if end:
-        query = query.where(Offense.detected_at <= datetime.combine(end, time.max, KST).astimezone(timezone.utc))
+        query = query.where(date_columns[date_by] < datetime.combine(
+            end + timedelta(days=1), time.min, KST
+        ).astimezone(timezone.utc))
     if offense_id is not None:
         query = query.where(Subject.offense_id == offense_id)
-    return [subject_summary(*row) for row in db.execute(query)]
+    order_column = sort_columns[sort]
+    query = query.order_by(
+        (order_column.asc() if direction == "asc" else order_column.desc()).nulls_last(),
+        Subject.id.asc(),
+    )
+    return [
+        subject_summary(
+            subject, offense, row_count, system_id,
+            first_completed_at=first_completed_at,
+            last_completed_at=last_completed_at,
+            last_status_changed_at=status_changed_at,
+        )
+        for subject, offense, row_count, system_id, first_completed_at, last_completed_at, status_changed_at
+        in db.execute(query)
+    ]
 
 
-def subject_summary(subject, offense, count, service_id=None):
+def subject_summary(subject, offense, count, service_id=None, *, first_completed_at=None,
+                    last_completed_at=None, last_status_changed_at=None):
     return {
         "id": subject.id, "offense_id": subject.offense_id, "user_id": subject.user_id,
         "progress": subject.progress, "progress_version": subject.progress_version,
-        "completed_at": subject.completed_at, "service_id": service_id or subject.config.get("service_id"),
+        "completed_at": subject.completed_at, "requested_at": subject.requested_at,
+        "first_completed_at": first_completed_at, "last_completed_at": last_completed_at,
+        "last_status_changed_at": last_status_changed_at,
+        "service_id": service_id or subject.config.get("service_id"),
         "user_name": subject.user_name, "email": subject.email, "status": subject.status,
         "count": count, "policy": subject.config.get("name"), "policy_id": subject.policy_id,
         "service": subject.config.get("service"), "action": combine(subject.config.get("actions", [])),
         "explanation": subject.config.get("explanation"), "detected_at": offense.detected_at,
         "eligible": bool(subject.email and subject.status == "정상" and count and offense.status == "수집 완료"),
     }
+
+
+def progress_dates(db, subject):
+    first_completed = db.scalar(select(func.min(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == subject.id, ProgressHistory.current == "소명 완료"
+    ))
+    last_completed = db.scalar(select(func.max(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == subject.id, ProgressHistory.current == "소명 완료"
+    ))
+    last_status_changed = db.scalar(select(func.max(ProgressHistory.changed_at)).where(
+        ProgressHistory.subject_id == subject.id, ProgressHistory.previous != ProgressHistory.current
+    ))
+    if first_completed is None:
+        first_completed = subject.completed_at
+    if last_completed is None:
+        last_completed = subject.completed_at
+    return first_completed, last_completed, last_status_changed
 
 
 @router.get("/offenses/{key}")
@@ -180,8 +252,12 @@ def offense_detail(key: int, db: DB):
 
 @router.get("/subjects")
 def subjects(db: DB, progress: str | None = None, q: str = "", service_id: int | None = None,
-             policy_id: int | None = None, start: date | None = None, end: date | None = None):
-    return subject_rows(db, progress=progress, q=q, service_id=service_id, policy_id=policy_id, start=start, end=end)
+             policy_id: int | None = None, start: date | None = None, end: date | None = None,
+             date_by: str = "detected_at", sort: str = "detected_at", direction: str = "desc"):
+    return subject_rows(
+        db, progress=progress, q=q, service_id=service_id, policy_id=policy_id,
+        start=start, end=end, date_by=date_by, sort=sort, direction=direction,
+    )
 
 
 @router.get("/offenses/{offense_id}/subjects/{key}")
@@ -204,6 +280,9 @@ def subject_detail(offense_id: int, key: int, db: DB):
                             .where(Execution.stage == "logs",
                                    (Execution.user_id == subject.user_id) | Execution.user_id.is_(None))
                             .order_by(Execution.id.desc()).limit(10)).all()
+    first_completed, last_completed, last_status_changed = progress_dates(db, subject)
     return {**subject_summary(subject, offense, len(logs)), "executions": executions,
+            "first_completed_at": first_completed, "last_completed_at": last_completed,
+            "last_status_changed_at": last_status_changed,
             "review_comment": subject.review_comment, "response_text": subject.response_text,
             "exclusion_reason": subject.exclusion_reason, "logs": logs, "fields": subject.config["fields"]}
