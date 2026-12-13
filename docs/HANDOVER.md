@@ -1,14 +1,15 @@
-# STEP 4-1/5 소명 관리 및 자료 미리보기 인수인계
+# STEP 6 통합 개발 인수인계
 
 ## 현재 상태
 
-작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4 수동 QRadar 수집, STEP 4-1 날짜·이력 검색, STEP 5 템플릿·미리보기 구현이 완료됐다. STEP 4와 STEP 4-1은 각각 `9e23bcb`, `9d43936` 커밋이며, STEP 5 변경은 현재 별도 커밋 대상이다.
+작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4, STEP 4-1, STEP 5는 구현·검증됐으며 STEP 5 변경은 `f778955`에서 커밋했다. STEP 6 QRadar 진단은 일부 진행 중이다.
 
-- 검증: Backend Pytest **76 passed**, 기본 브라우저 **4 passed**, 업무 흐름 브라우저 **11 passed**, TypeScript 검사, Production Build, `compileall`, Alembic 단일 head와 오프라인 SQL 렌더링 통과.
-- 마이그레이션: 현재 Alembic head는 `47b8c2f0e5a1`이다. 격리 테스트에서 마이그레이션을 확인했으며 실제 운영 PostgreSQL에는 적용하지 않았다.
-- QRadar/메일: Real QRadar Client는 `httpx.MockTransport` 응답으로 검증했다. 실제 QRadar, SMTP Relay, Mailpit에는 연결하지 않았고 메일도 발송하지 않았다.
-- 패키지: 기존 v0.1.0 패키지는 보존했으며 STEP 4, 4-1, 5를 포함하지 않는다. 요청 범위에 따라 새 패키지는 아직 만들지 않았다.
-- Git: 기존 두 구현 커밋과 태그를 보존한다. STEP 5는 미커밋 상태이며 추가 승인 없이 Push하지 않는다.
+- STEP 6 체크포인트: `92731b5`는 QRadar 사전 점검을 저장된 Console 주소로 제한하고, `9d5119a`는 지원 API Version 선택을 추가했으며, `d4acd8a`는 검토 확인형 진단 JSON 내보내기와 Trace ID를 추가했다.
+- 검증: Backend 전체 Pytest **77 passed**. QRadar 통합 테스트 **26 passed**. 기본 브라우저 **5 passed**, TypeScript 검사와 Production Build 통과. 이번 단계 전체 개발의 최종 검증은 아직 아니다.
+- JDBC: 현재 개발 환경에서 `java`와 `javac` 명령을 찾지 못했다. JDBC 구현·실행 및 승인된 Driver 호환성은 검증하지 않았다.
+- 외부 연결: 실제 QRadar, 인사 DB, SMTP Relay, Mailpit에는 연결하지 않았고 실제 메일도 발송하지 않았다. 운영 PostgreSQL과 기존 오프라인 패키지도 변경하지 않았다.
+- 남은 STEP 6: QRadar API/AQL 호환성 진단 보완, JDBC 인사정보 연동·동기화, 메일 편집기·수신자 설정, SMTP 승인·발송 이력·중복 방지, 전체 회귀 검증 및 beta 패키징.
+- Git: 기존 태그와 이력은 유지했다. Push하지 않았다. 미추적 `backend/.pytest-final-step5/`는 사용자 데이터로 보존 중이다.
 
 ## 수집 방법과 로그 위치
 
@@ -24,11 +25,11 @@
 
 ## 다음 작업 및 미검증 사항
 
-1. STEP 5 변경을 다시 검토·검증하고 별도 커밋한다. 이후 승인 없이 Push하거나 기존 태그를 변경하지 않는다.
-2. 승인된 환경에서 QRadar 버전·권한·필드명·시간대·기본 Notification/Offense 예외 기준 및 Ariel AQL 호환성을 확인한다. 실제 연결 전까지 운영 호환성은 미검증이다.
-3. 실제 업무 메일/Excel 양식, 정책별 집계 기준, SMTP Relay 설정 및 승인 역할을 담당자와 확정한다. 실제 데이터는 저장소·테스트 fixture에 넣지 않는다.
-4. STEP 6은 Mock/Mailpit으로 개발하고 승인·변경 무효화·중복 요청·전송 결과 불명 처리와 발송본 보존을 검증한다. 실제 SMTP 접속/전송은 승인된 환경에서만 한다.
-5. 추가 개발 완료 후 오프라인 패키지를 최신 소스로 재생성하고 테스트·파일 목록·SHA256을 검증한다. 기존 v0.1.0 산출물은 덮어쓰지 않는다.
+1. QRadar API 응답 구조 및 제품/API Version 호환성 진단을 보완한다. AQL 검색은 실행 전 정확한 쿼리·대상·기간·건수 미리보기와 명시적 확인이 필요하다. 승인된 현장 시험 전까지 실제 콘솔 호환성은 미검증이다.
+2. 격리된 JDBC Worker 구조와 승인된 Driver 관리·쿼리 제한을 구현하고, 합성 DB 또는 모의 JDBC 응답으로 검증한다. 실행 환경과 라이선스 확인 전에는 JDBC 연결을 완료 처리하지 않는다.
+3. 인사정보 필드 매핑과 전체 동기화의 staging·검증·원자적 반영·이력을 구현한다. 실제 회사 인사 DB를 사용하지 않는다.
+4. 템플릿 편집기 및 동적 수신자, Mock/Mailpit SMTP, 승인·중복 방지·발송 이력을 순서대로 구현한다. 실제 발송은 별도 승인 전까지 비활성화한다.
+5. 전체 회귀 검증, 문서·오프라인 beta 패키지를 최신 소스 기준으로 갱신한다. 기존 v0.1.0 산출물과 태그는 보존하고 GitHub Push는 별도 승인 전까지 하지 않는다.
 
 운영 QRadar 호환성, 실제 PostgreSQL 운영 DB 마이그레이션, Windows VDI 정책과 실제 장애 환경은 확인하지 않았다.
 
