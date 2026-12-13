@@ -14,7 +14,7 @@ def engine_for(settings: Settings):
         password=settings.postgres_password, host=settings.postgres_host,
         port=settings.postgres_port, database=settings.postgres_db,
     )
-    return create_engine(url, pool_pre_ping=True, hide_parameters=True)
+    return create_engine(url, pool_pre_ping=True, connect_args={"connect_timeout":5}, hide_parameters=True)
 
 
 def session(request: Request):

@@ -47,6 +47,8 @@ def edit_source(key: int, data: SourceInput, db: DB):
 
 @router.post("/sync/{kind}")
 def synchronize(kind: Literal["rules", "sources"], db: DB, request: Request):
+    if request.app.state.empty_profile:
+        raise HTTPException(409, "Mock 동기화는 별도의 시연 DB에서 실행하세요.")
     client = request.app.state.qradar
     records = asyncio.run(client.list_rules() if kind == "rules" else client.list_sources())
     model = Rule if kind == "rules" else LogSource

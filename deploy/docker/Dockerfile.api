@@ -1,0 +1,11 @@
+FROM python:3.14.11-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+WORKDIR /srv/backend
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 QRM_STATIC_DIR=/srv/www QRM_SWAGGER_DIR=/srv/swagger
+COPY linux.lock .
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: -r linux.lock
+COPY backend/ ./
+COPY entry.py .
+COPY www/ /srv/www/
+COPY swagger/ /srv/swagger/
+USER 10001
+CMD ["python","entry.py"]

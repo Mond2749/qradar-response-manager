@@ -53,7 +53,36 @@ export interface Employee {
   email: string | null
   status: string
 }
+export const progressStates = ['소명 대기', '소명 진행 중', '회신 완료', '검토 중', '소명 완료', '재소명 요청', '소명 제외'] as const
+export type Progress = typeof progressStates[number]
+export interface ProgressStats {
+  total: number
+  counts: Record<Progress, number>
+  unfinished: number
+  completion_rate: number
+}
+export interface ProgressRecord {
+  id: number
+  subject_id: number
+  offense_id: number
+  policy_id: number
+  policy: string
+  user_id: string
+  previous: Progress
+  current: Progress
+  changed_at: string
+  actor: string
+  reason: string
+  review_comment: string
+  response_text?: string
+  exclusion_reason: string
+}
 export interface Subject extends Employee {
+  progress: Progress
+  progress_version: number
+  completed_at: string | null
+  service_id: number
+  policy_id: number
   id: number
   service: string
   action: string
@@ -66,6 +95,7 @@ export interface Subject extends Employee {
 }
 export interface Offense {
   id: number
+  service_id: number | null
   detected_at: string
   action: string
   explanation: string
@@ -86,7 +116,12 @@ export interface Logs {
   logs: Record<string, string>[]
 }
 export type OffenseDetail = Offense & Logs & { subjects: Subject[]; history: HistoryRow[]; executions: Execution[] }
-export type SubjectDetail = Subject & Logs & { executions: Execution[] }
+export type SubjectDetail = Subject & Logs & {
+  executions: Execution[]
+  review_comment: string
+  response_text: string
+  exclusion_reason: string
+}
 export interface HistoryRow { created_at: string; status: string; reason: string }
 export interface Execution { stage: string; query: string; status: string; elapsed_ms: number; count: number }
 export interface Source { id: number; service_id: number | null; name: string; active: boolean; action: string }

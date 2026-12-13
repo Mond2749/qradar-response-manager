@@ -6,6 +6,7 @@ import type { Logs, Rule, Source, Offense, OffenseDetail, Policy, Service, Subje
 import { useAction, useData } from '../api/useData'
 import { Dialog, Feedback, Status, Submit } from '../components/Controls'
 import { PageTitle } from '../components/Layout'
+import { CaseEditor, ProgressBadge } from '../components/CaseEditor'
 import { Table } from '../components/Table'
 
 function RawLogs({ data }: { data: Logs }) {
@@ -26,17 +27,19 @@ function RawLogs({ data }: { data: Logs }) {
 
 function SubjectsTable({ rows, select }: { rows: Subject[]; select: (row: Subject) => void }) {
   return <section className="panel">
-    <Table columns={['Offense', '대상자', '사용자 ID', '시스템 / 소명내역', '탐지 건수', '수신자', '매핑 결과']}>
+    <Table columns={['Offense', '대상자', '사용자 ID', '시스템 / 소명내역', '탐지 건수', '수신자', '매핑 결과', '소명 상태']}>
       {rows.map(row => <tr key={row.id}>
         <td>#{row.offense_id}</td>
         <td><button className="text-link" onClick={() => select(row)}>{row.user_name}</button></td>
         <td>{row.user_id}</td><td>{row.service}<small>{row.explanation || row.policy}</small></td><td>{row.count}건</td><td>{row.email || '—'}</td><td><Status value={row.status}/></td>
+        <td><ProgressBadge value={row.progress}/></td>
       </tr>)}
     </Table>
   </section>
 }
 
-function Detail({ offense, subject, back, select }: {
+function Detail({ offense, subject, back, select, changed }: {
+  changed?: () => void
   offense: string; subject: string | null; back: () => void; select: (row: Subject) => void
 }) {
   const path = '/offenses/' + encodeURIComponent(offense) + (subject ? '/subjects/' + encodeURIComponent(subject) : '')
@@ -75,6 +78,11 @@ function Detail({ offense, subject, back, select }: {
           <h2>{data.user_name}</h2><span>{data.user_id}</span><Status value={data.status}/>
         </div>
         <p>{data.service} · {data.action} · {data.explanation} · {new Date(data.detected_at).toLocaleString('ko-KR')}</p>
+        <CaseEditor key={data.id} row={data} saved={() => {
+          changed?.()
+          void action.run(async () => '소명 정보를 저장했습니다.')
+        }}/>
+        <Feedback error={action.error} notice={action.notice}/>
         <details><summary>대상자 AQL 조회 결과 ({data.executions.length})</summary>
           {data.executions.map((item, i) => <div className="history-item" key={i}>
             {item.status} · 조회 {item.count}건 · {item.elapsed_ms}ms<pre>{item.query}</pre>
@@ -87,28 +95,23 @@ function Detail({ offense, subject, back, select }: {
   </Dialog>
 }
 
-function useDetail() {
+export function useDetail(changed?: () => void) {
   const [params, setParams] = useSearchParams()
   const offense = params.get('offense')
   const subject = params.get('subject')
-  const select = (row: Subject) => setParams({ offense: String(row.offense_id), subject: String(row.id) })
-  const detail = offense && <Detail key={offense + '/' + subject} offense={offense} subject={subject} select={select}
-    back={() => setParams(subject && location.pathname === '/detections' ? { offense } : {}, { replace: true })} />
-  return { detail, select, show: (id: number) => setParams({ offense: String(id) }) }
-}
-
-export function Responses() {
-  const [term, filter] = useState('')
-  const { data, error } = useData<Subject[]>('/subjects')
-  const { select, detail } = useDetail()
-  return <div className="module">
-    <PageTitle title="소명 처리"/>
-    <p>대상자를 선택하면 해당 대상자의 탐지 내역과 수신자 매핑 결과를 확인할 수 있습니다.</p>
-    <Feedback error={error}/>
-    <div className="toolbar panel"><input type="search" placeholder="Offense / User ID" value={term} onChange={e => filter(e.target.value)}/></div>
-    <SubjectsTable rows={data?.filter(s => (s.offense_id + ' ' + s.user_id).includes(term)) ?? []} select={select} />
-    {detail}
-  </div>
+  function navigate(id?: number, caseId?: number, replace = false) {
+    const next = new URLSearchParams(params)
+    if (id) next.set('offense', String(id))
+    else next.delete('offense')
+    if (caseId) next.set('subject', String(caseId))
+    else next.delete('subject')
+    setParams(next, { replace })
+  }
+  const select = (row: Subject) => navigate(row.offense_id, row.id)
+  const detail = offense && <Detail key={offense + '/' + subject} offense={offense} subject={subject}
+    select={select} changed={changed}
+    back={() => navigate(subject && location.pathname === '/detections' ? Number(offense) : undefined, undefined, true)} />
+  return { detail, select, show: (id: number) => navigate(id) }
 }
 
 export function Detections() {

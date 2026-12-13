@@ -4,6 +4,9 @@ import json
 import logging
 import re
 import ssl
+from time import monotonic
+
+from .. import diagnostics as log
 
 import httpx
 
@@ -15,7 +18,8 @@ OFFENSES = "/api/siem/offenses"
 SOURCES = "/api/config/event_sources/log_source_management/log_sources"
 RULES = "/api/analytics/rules"
 SEARCHES = "/api/ariel/searches"
-ERRORS = {401: "인증 실패", 403: "권한 부족", 404: "경로 또는 항목 없음", 429: "요청 한도 초과"}
+ERRORS = {401: "인증 실패", 403: "권한 부족", 404: "경로 또는 항목 없음", 429: "요청 한도 초과", 406: "API 버전 또는 응답 형식 불일치",
+          422: "요청 형식 또는 AQL 검색 실패"}
 
 
 class RemoteError(Exception):
@@ -35,7 +39,38 @@ class LiveQRadarClient(QRadarClient):
         for logger in ("httpx", "httpcore"):
             logging.getLogger(logger).setLevel(logging.WARNING)
 
-    async def _call(self, method, path, *, params=None, offset=0, limit=None, discover=False):
+    async def _call(self, method, path, **kwargs):
+        start = monotonic()
+        endpoint = re.sub(r"^(/api/(?:siem/offenses|ariel/searches))/[^/]+",r"\1/{id}",path)
+        fields = dict(method=method,endpoint=endpoint,mode="real",
+                      version=self.options.version if self.options else "")
+        log.event("qradar_api","BEGIN",**fields)
+        code, count = "REQUEST", 0
+        try:
+            result = await self._request(method,path,**kwargs)
+            rows = result.get("events",result) if isinstance(result,dict) else result
+            count = len(rows) if isinstance(rows,list) else int(bool(rows))
+            code = "OK"
+            return result
+        except asyncio.CancelledError:
+            code = "TIMEOUT"
+            raise
+        except RemoteError as exc:
+            code = {401:"AUTH",403:"DENIED",404:"NOT_FOUND",406:"VERSION",429:"THROTTLE"}.get(
+                self.http_status,"REMOTE" if (self.http_status or 0)>=500 else "REQUEST")
+            if "버전" in str(exc):
+                code = "VERSION"
+            elif "JSON" in str(exc):
+                code = "JSON"
+            elif "시간 초과" in str(exc):
+                code = "TIMEOUT"
+            code = getattr(exc,"code",code)
+            raise
+        finally:
+            log.event("qradar_api",code,"INFO" if code=="OK" else "ERROR",status=self.http_status,
+                      elapsed_ms=round((monotonic()-start)*1000),count=count,**fields)
+
+    async def _request(self, method, path, *, params=None, offset=0, limit=None, discover=False):
         cfg = self.options
         if cfg is None:
             raise NotImplementedError("연결 설정이 필요합니다.")
@@ -56,6 +91,11 @@ class LiveQRadarClient(QRadarClient):
                     code = self.http_status = response.status_code
                     self.calls.append({"path": path, "status": code, "method": method})
                     if not 200 <= code < 300:
+                        if code in (400, 409, 422):
+                            async for block in response.aiter_bytes(2048):
+                                if b"version" in block.lower():
+                                    raise RemoteError("API 버전 불일치")
+                                break
                         raise RemoteError(ERRORS.get(code, "QRadar 서버 오류" if code >= 500 else "HTTP 요청 거부"))
                     buf = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -65,11 +105,17 @@ class LiveQRadarClient(QRadarClient):
                     if not buf and method != "GET":
                         return {}
                     return json.loads(buf)
+        except httpx.ConnectTimeout:
+            error = RemoteError("연결 시간 초과")
+            error.code = "CONNECT_TIMEOUT"
+            raise error from None
         except (httpx.TimeoutException, TimeoutError):
             raise RemoteError("시간 초과") from None
         except (ssl.SSLError, httpx.RequestError, OSError) as exc:
-            cert = isinstance(exc, ssl.SSLError) or "CERTIFICATE" in str(exc).upper()
-            raise RemoteError("SSL 인증서 오류" if cert else "연결 실패") from None
+            code = log.network_code(exc)
+            error = RemoteError(log.MESSAGES[code])
+            error.code = code
+            raise error from None
         except httpx.InvalidURL:
             raise RemoteError("콘솔 주소 또는 요청 길이를 확인하세요.") from None
         except (ValueError, RecursionError):
@@ -129,6 +175,8 @@ class LiveQRadarClient(QRadarClient):
         if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", key):
             raise RemoteError("검색 ID 응답 오류")
         self.owned.add(key)
+        self.last_key = key
+        log.event("aql","SEARCH",ariel_id=log.search_id(key),state="BEGIN",masked=True)
         return key
 
     def _search(self, key):
@@ -160,9 +208,12 @@ class LiveQRadarClient(QRadarClient):
                 key = await self.start_search(int(event_id), aql, **scope)
                 while True:
                     state = await self.search_status(key)
+                    log.event("aql","SEARCH",state=state,ariel_id=log.search_id(key))
                     if state == "COMPLETED":
                         done = True
                         return await self.search_result(key, limit=scope["plan"]["max_rows"])
+                    if state == "TIMEOUT":
+                        raise RemoteError("검색 시간 초과")
                     if state not in {"WAIT", "EXECUTE", "SORTING", "WAITING", "RUNNING"}:
                         raise RemoteError("Ariel 검색 실패")
                     await asyncio.sleep(0.5)
@@ -175,11 +226,15 @@ class LiveQRadarClient(QRadarClient):
                 if not done:
                     try:
                         await self.cancel_search(key)
+                        log.event("aql","CANCEL",state="OK",ariel_id=log.search_id(key))
                     except RemoteError as exc:
+                        log.event("aql","CANCEL","ERROR",state="FAIL",ariel_id=log.search_id(key))
                         cleanup_error = (self.path, self.http_status, str(exc))
                 try:
                     await self.cleanup_search(key)
+                    log.event("aql","CLEANUP",state="OK",ariel_id=log.search_id(key))
                 except RemoteError as exc:
+                    log.event("aql","CLEANUP","ERROR",state="FAIL",ariel_id=log.search_id(key))
                     cleanup_error = (self.path, self.http_status, str(exc))
                 if cleanup_error:
                     self.failure = cleanup_error[:2]

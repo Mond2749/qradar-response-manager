@@ -1,60 +1,55 @@
 import { useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, Clock3, Loader, Radar } from 'lucide-react'
+import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, Clock3, Inbox, ListChecks, MessageSquareText, Percent, RefreshCw, Search, ShieldOff, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { DetectionTable } from '../components/DetectionTable'
 import { PageTitle } from '../components/Layout'
-import { dayLabel, samples, services } from '../demo'
+import { useData } from '../api/useData'
+import type { Offense, ProgressStats, Service } from '../api/types'
+import { Feedback } from '../components/Controls'
 
 function sum(values: number[]) {
   return values.reduce((a, b) => a + b, 0)
 }
 
-function Metrics({ days }: { days: number }) {
-  const { total, waiting, active } = samples
-  const done = total.map((value, i) => value - waiting[i] - active[i])
+function Metrics({ stats }: {stats: ProgressStats}) {
+  const { counts } = stats
   const metrics = [
-    { label: '전체 탐지', values: total, icon: Radar, tone: 'total' },
-    { label: '소명 대기', values: waiting, icon: Clock3, tone: 'waiting' },
-    { label: '소명 진행 중', values: active, icon: Loader, tone: 'active' },
-    { label: '소명 완료', values: done, icon: CircleCheck, tone: 'done' },
+    { label: '전체 소명 대상 건수', value: stats.total, icon: Users, tone: 'total', filter: '' },
+    { label: '미완료 건수', value: stats.unfinished, icon: Inbox, tone: 'waiting', filter: '미완료' },
+    { label: '소명 완료율', value: stats.completion_rate, icon: Percent, tone: 'done', filter: '소명 완료' },
+    { label: '소명 완료', value: counts['소명 완료'], icon: CircleCheck, tone: 'done' },
+    { label: '소명 제외', value: counts['소명 제외'], icon: ShieldOff, tone: 'excluded' },
+    { label: '소명 대기', value: counts['소명 대기'], icon: Clock3, tone: 'waiting' },
+    { label: '소명 진행 중', value: counts['소명 진행 중'], icon: ListChecks, tone: 'total' },
+    { label: '회신 완료', value: counts['회신 완료'], icon: MessageSquareText, tone: 'active' },
+    { label: '검토 중', value: counts['검토 중'], icon: Search, tone: 'active' },
+    { label: '재소명 요청', value: counts['재소명 요청'], icon: RefreshCw, tone: 'retry' },
   ]
-  return (
-    <section aria-label="탐지 요약" className="metrics">
-      {metrics.map(({ label, icon: Icon, tone, values }) => {
-        const data = values.slice(-days)
-        const points = data.map((value, i) =>
-          `${i * 92 / (days - 1)},${34 - value / Math.max(...data) * 32}`).join(' ')
-        return (
-          <article key={label} className={`panel metric ${tone}`}>
-            <div className="flex items-center gap-2.5">
-              <span className="tile"><Icon size={18} /></span>
-              <h2>{label}</h2>
-            </div>
-            <div className="flex items-end justify-between gap-2">
-              <p><strong>{sum(data)}</strong>건</p>
-              <svg viewBox="-2 0 96 36" aria-hidden="true">
-                <polygon fill="currentColor" opacity=".08" points={`0,36 ${points} 92,36`} />
-                <polyline points={points} stroke="currentColor" strokeWidth="2" fill="none" strokeLinejoin="round" strokeLinecap="round" />
-              </svg>
-            </div>
-          </article>
-        )
-      })}
-    </section>
-  )
+  return <section aria-label="소명 진행 현황" className="metrics case-metrics">
+    {metrics.map(({label, value, icon: Icon, tone, filter = label}) =>
+      <Link className={'panel metric ' + tone} key={label} to={filter ? '/responses?progress=' + encodeURIComponent(filter) : '/responses'}>
+        <div className="flex items-center gap-2"><span className="tile"><Icon size={17}/></span><h2>{label}</h2></div>
+        <p><strong>{value.toLocaleString('ko-KR')}</strong>{label === '소명 완료율' ? '%' : '건'}</p>
+      </Link>)}
+  </section>
 }
 
-function Trend({ data }: { data: number[] }) {
+function dayKey(date: Date) {
+  return date.toLocaleDateString('sv-SE', {timeZone:'Asia/Seoul'})
+}
+
+function Trend({ data, dates }: { data: number[]; dates:string[] }) {
   const [selected, setSelected] = useState<number | null>(null)
+  const tick = Math.max(1, Math.ceil(Math.max(...data) / 4))
   const values = data.map((value, i) => ({
-    value, day: dayLabel(data.length - i - 1), x: 100 * i / (data.length - 1), y: 100 - value * 2.5,
+    value, day: dates[i].slice(5).replace('-', '/'), x: 100 * i / (data.length - 1), y: 100 - value * 25 / tick,
   }))
   const points = values.map(({ x, y }) => `${x},${y}`).join(' ')
   return (
     <section className="panel chart">
       <div className="panel-title"><h2>일별 탐지 추이</h2><span className="unit">단위 · 건</span></div>
       <div className="plot">
-        {[40, 30, 20, 10, 0].map((tick, i) =>
+        {[4,3,2,1,0].map(n => n * tick).map((tick, i) =>
           <div key={tick} className="gridline" style={{ top: i * 25 + '%' }}><span>{tick}</span></div>)}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <polygon fill="currentColor" opacity=".07" points={`0,100 ${points} 100,100`} />
@@ -76,24 +71,34 @@ function Trend({ data }: { data: number[] }) {
   )
 }
 
-function ServiceChart({ total }: { total: number }) {
-  const counts = services.map(({ share }) => Math.round(share * total))
-  counts[counts.length - 1] += total - sum(counts)
+function ServiceChart({ rows }: { rows: Offense[] }) {
+  const systems = useData<Service[]>('/services')
+  const names = new Map(systems.data?.map(s => [s.id, s.name]))
+  const totals = new Map<string, number>()
+  for (const row of rows) {
+    const key = (row.service_id && names.get(row.service_id)) || row.service || '미분류'
+    totals.set(key, (totals.get(key) ?? 0) + 1)
+  }
+  const palette = ['#4169ef','#8064e8','#18b5ac','#f5ab44','#8293ae']
+  const services = [...totals.keys()].map((name,i) => ({name, color:palette[i % palette.length]}))
+  const counts = [...totals.values()]
+  const total = rows.length
   return (
     <section className="panel chart">
-      <div className="panel-title"><h2>서비스별 탐지 현황</h2></div>
+      <div className="panel-title"><h2>시스템별 탐지 현황</h2></div>
       <div className="distribution">
         <div className="donut">
           <svg viewBox="0 0 120 120" aria-hidden="true">
             {services.map(({ name, color }, i) =>
               <circle key={name} cx="60" cy="60" r="51" fill="none" stroke={color}
                 strokeWidth="16" pathLength="100" transform="rotate(-90 60 60)"
-                strokeDasharray={`${counts[i] * 100 / total - 0.65} 100`}
+                strokeDasharray={`${Math.max(.05, counts[i] * 100 / total - 0.65)} 100`}
                 strokeDashoffset={-sum(counts.slice(0, i)) * 100 / total} />)}
           </svg>
           <div>전체<strong>{total}</strong></div>
         </div>
         <ul>
+          {!total && <li>탐지 내역 없음</li>}
           {services.map(({ name, color }, i) =>
             <li key={name}><i style={{ background: color }} />{name}<strong>{counts[i]}건</strong></li>)}
         </ul>
@@ -104,10 +109,26 @@ function ServiceChart({ total }: { total: number }) {
 
 export function Dashboard() {
   const [days, setDays] = useState(7)
-  const data = samples.total.slice(-days)
+  const stats = useData<ProgressStats>('/subjects/stats')
+  const offenses = useData<Offense[]>('/offenses')
+  const dates = Array.from({length:days}, (_,i) => dayKey(new Date(Date.now() - (days - 1 - i) * 86400000)))
+  const data = dates.map(() => 0)
+  const active = (offenses.data ?? []).filter(row => {
+    const index = dates.indexOf(dayKey(new Date(row.detected_at)))
+    if (index < 0) return false
+    data[index]++
+    return true
+  })
   return (
     <div className="dashboard">
-      <PageTitle title="대시보드">
+      <PageTitle title="대시보드"/>
+      <Feedback error={stats.error || offenses.error}/>
+      <div className="flex gap-2 items-center flex-wrap">
+        <h2>소명 진행 현황</h2><span className="unit">전체 기간 · 미완료와 완료율 계산에서 소명 제외 건을 뺍니다.</span>
+      </div>
+      {stats.data && <Metrics stats={stats.data}/>}
+      <div className="flex justify-between items-center">
+        <h2>탐지 현황</h2>
         <label className="period">
           <CalendarDays size={16} />
           <select aria-label="조회 기간" value={days} onChange={event => setDays(Number(event.target.value))}>
@@ -116,18 +137,17 @@ export function Dashboard() {
           </select>
           <ChevronDown size={15} />
         </label>
-      </PageTitle>
-      <Metrics days={days} />
+      </div>
       <div className="charts">
-        <Trend data={data} />
-        <ServiceChart total={sum(data)} />
+        <Trend data={data} dates={dates} />
+        <ServiceChart rows={active} />
       </div>
       <section className="panel">
         <div className="panel-title">
           <h2>최근 탐지 내역</h2>
           <Link to="/detections">전체 보기 <ChevronRight size={15} /></Link>
         </div>
-        <DetectionTable limit={5} />
+        <DetectionTable rows={active.slice(0,5)} />
       </section>
     </div>
   )

@@ -3,12 +3,12 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 
 from ...collection import collect, identify
 from ...database import DB, require
 from ...qradar.mock import MockQRadarClient, SCENARIOS
-from ...models import LogSource, LogRow, Offense, Rule, Subject, Decision, Execution
+from ...models import PROGRESS_STATES, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution
 
 router = APIRouter(tags=["탐지 및 소명 대상자"])
 KST = timezone(timedelta(hours=9))
@@ -30,7 +30,9 @@ def scenario_client(key, rule, source, action, moment):
 
 
 @router.post("/offenses/scenario")
-def simulate(data: Scenario, db: DB):
+def simulate(data: Scenario, db: DB, request: Request):
+    if request.app.state.empty_profile:
+        raise HTTPException(409, "가상 탐지는 Mock 시연 DB에서만 생성할 수 있습니다.")
     if data.offense_id in SCENARIOS or db.get(Offense, data.offense_id):
         raise HTTPException(409, "이미 사용 중인 Offense ID입니다.")
     source = require(db, LogSource, data.source_id)
@@ -42,6 +44,8 @@ def simulate(data: Scenario, db: DB):
 
 @router.post("/offenses/collect")
 def collect_mock(request: Request, db: DB, extended: bool = False):
+    if request.app.state.empty_profile:
+        raise HTTPException(409, "Mock 수집은 별도의 시연 DB에서 실행하세요.")
     return asyncio.run(collect(db, request.app.state.qradar, extended))
 
 
@@ -116,17 +120,42 @@ def offenses(db: DB, start: date | None = None, end: date | None = None,
     return results
 
 
-def subject_rows(db, offense_id=None):
+def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_id=None,
+                 start=None, end=None, q=""):
     count = select(func.count(LogRow.id)).where(LogRow.subject_id == Subject.id).scalar_subquery()
-    query = select(Subject, Offense, count).join(Offense).where(Offense.status == "수집 완료").order_by(Subject.id)
+    system = func.coalesce(Subject.config["service_id"].as_integer(), Policy.service_id)
+    query = (select(Subject, Offense, count, system).select_from(Subject).join(Offense).join(Policy, Subject.policy_id == Policy.id)
+             .where(Offense.status == "수집 완료").order_by(Subject.id))
+    if progress == "미완료":
+        query = query.where(Subject.progress.not_in(("소명 완료", "소명 제외")))
+    elif progress:
+        if progress not in PROGRESS_STATES:
+            raise HTTPException(422, "소명 상태를 확인하세요.")
+        query = query.where(Subject.progress == progress)
+    if q.strip():
+        term = q.strip().removeprefix("#")
+        query = query.where(or_(*(col.icontains(term, autoescape=True) for col in (
+            cast(Subject.offense_id, String), Subject.user_id, Subject.user_name, Subject.progress))))
+    if service_id is not None:
+        query = query.where(system == service_id)
+    if policy_id is not None:
+        query = query.where(Subject.policy_id == policy_id)
+    if start and end and start > end:
+        raise HTTPException(422, "시작일이 종료일보다 늦습니다.")
+    if start:
+        query = query.where(Offense.detected_at >= datetime.combine(start, time.min, KST).astimezone(timezone.utc))
+    if end:
+        query = query.where(Offense.detected_at <= datetime.combine(end, time.max, KST).astimezone(timezone.utc))
     if offense_id is not None:
         query = query.where(Subject.offense_id == offense_id)
     return [subject_summary(*row) for row in db.execute(query)]
 
 
-def subject_summary(subject, offense, count):
+def subject_summary(subject, offense, count, service_id=None):
     return {
         "id": subject.id, "offense_id": subject.offense_id, "user_id": subject.user_id,
+        "progress": subject.progress, "progress_version": subject.progress_version,
+        "completed_at": subject.completed_at, "service_id": service_id or subject.config.get("service_id"),
         "user_name": subject.user_name, "email": subject.email, "status": subject.status,
         "count": count, "policy": subject.config.get("name"), "policy_id": subject.policy_id,
         "service": subject.config.get("service"), "action": combine(subject.config.get("actions", [])),
@@ -150,8 +179,9 @@ def offense_detail(key: int, db: DB):
 
 
 @router.get("/subjects")
-def subjects(db: DB):
-    return subject_rows(db)
+def subjects(db: DB, progress: str | None = None, q: str = "", service_id: int | None = None,
+             policy_id: int | None = None, start: date | None = None, end: date | None = None):
+    return subject_rows(db, progress=progress, q=q, service_id=service_id, policy_id=policy_id, start=start, end=end)
 
 
 @router.get("/offenses/{offense_id}/subjects/{key}")
@@ -174,4 +204,6 @@ def subject_detail(offense_id: int, key: int, db: DB):
                             .where(Execution.stage == "logs",
                                    (Execution.user_id == subject.user_id) | Execution.user_id.is_(None))
                             .order_by(Execution.id.desc()).limit(10)).all()
-    return {**subject_summary(subject, offense, len(logs)), "executions": executions, "logs": logs, "fields": subject.config["fields"]}
+    return {**subject_summary(subject, offense, len(logs)), "executions": executions,
+            "review_comment": subject.review_comment, "response_text": subject.response_text,
+            "exclusion_reason": subject.exclusion_reason, "logs": logs, "fields": subject.config["fields"]}

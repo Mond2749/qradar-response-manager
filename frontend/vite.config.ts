@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       port: Number(env.FRONTEND_PORT || 5173),
       strictPort: true,
-      proxy: { '/api': { target, changeOrigin: true } },
+      proxy: { '/api': { target, changeOrigin: false } },
     },
   }
 })

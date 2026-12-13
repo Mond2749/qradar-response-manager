@@ -167,6 +167,17 @@ async def test_policy_search(api, application, engine, case, caplog):
     application.state.test_transport = httpx.MockTransport(handle)
     data = await check(api,"ariel",offense_id=9234,policy_id=pid,user_id="private-demo" if by_user else None)
     assert data["success"] == (case in ("offense","user")), data
+    from app import diagnostics as log
+    rows = log.recent("aql")
+    assert rows[0]["mixed"] == (case=="mixed")
+    assert rows[0]["mapping_error"] == (case=="missing")
+    assert rows[0]["timeout"] == (case=="timeout")
+    if case=="cleanup":
+        assert any(r["code"]=="CLEANUP" and r["state"]=="FAIL" for r in rows)
+    if case=="timeout":
+        assert any(r["code"]=="CANCEL" and r["state"]=="OK" for r in rows)
+    files = "".join(p.read_text("utf8") for p in log.folder().glob("*.log"))
+    assert all(value not in files for value in ("private-demo","hidden-demo",SECRET,"query_expression","own-1"))
     if data["success"]:
         assert data["subjects"] == 1 and all(m["present"]==1 for m in data["mapping"])
     if case in ("excluded","limit","syntax"):

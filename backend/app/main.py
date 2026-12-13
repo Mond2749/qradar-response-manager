@@ -1,14 +1,18 @@
 import logging
+import os
+from pathlib import Path
 from threading import Lock
 
 from fastapi import FastAPI
 
-from .api.v1 import router
+from .api.v1 import router, diagnostic
+from . import diagnostics
 from .core.config import Settings
 from .core.errors import register_handlers
 from .qradar import create_client
 from .database import engine_for
 from .qradar.options import Options
+from .vdi import serve_bundle
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -16,7 +20,17 @@ def create_app(settings: Settings) -> FastAPI:
         level=settings.log_level,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    app = FastAPI(title="QRadar Response Manager", version="0.1.0")
+    web = os.getenv("QRM_STATIC_DIR")
+    app = FastAPI(title="QRadar Response Manager", version="0.1.0",
+                  docs_url=None if web else "/docs", redoc_url=None if web else "/redoc")
+    app.middleware("http")(diagnostic.trace)
+    app.state.last_checks = {}
+    try:
+        diagnostics.initialize()
+    except OSError:
+        logging.getLogger("qrm.api").warning("로그 폴더 쓰기 권한 확인 필요")
+    app.state.settings = settings
+    app.state.empty_profile = os.getenv("QRM_PROFILE") == "empty"
     # 수집/소명/기존 Mock 테스트 경로에는 Real 클라이언트를 주입하지 않는다.
     app.state.qradar = create_client("mock", demo=True)
     app.state.connection = Options.from_env(settings)
@@ -24,6 +38,8 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.engine = engine_for(settings)
     register_handlers(app)
     app.include_router(router)
+    if web:
+        serve_bundle(app, Path(web), Path(os.environ["QRM_SWAGGER_DIR"]))
     logging.getLogger("qrm.api").info("API 초기화 qradar=%s", settings.qradar_mode)
     return app
 

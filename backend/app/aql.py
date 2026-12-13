@@ -104,7 +104,20 @@ def render(config, event, sources, stage, user=None, start=None, end=None):
 
 async def execute(db, client, config, event, sources, rules, stage="logs", user=None,
                   start=None, end=None, preview=False, test=False):
+    from . import diagnostics as log
+    token = log.SEARCH.set(log.new_id())
+    try:
+        return await _execute(db,client,config,event,sources,rules,stage,user,start,end,preview,test)
+    finally:
+        log.SEARCH.reset(token)
+
+
+async def _execute(db,client,config,event,sources,rules,stage,user,start,end,preview,test):
+    from . import diagnostics as log
     began = monotonic()
+    key = None
+    if not preview:
+        log.event("aql","SEARCH",state="BEGIN",policy_id=config.get("id"),masked=True)
     query = ""
     rows = []
     status = "완료"
@@ -137,8 +150,16 @@ async def execute(db, client, config, event, sources, rules, stage="logs", user=
     except (QueryError, TimeoutError, KeyError) as error:
         status = "시간 초과" if isinstance(error, TimeoutError) else str(error)
         rows = []
+    finally:
+        if key:
+            if status == "시간 초과":
+                await client.cancel_search(key)
+                log.event("aql","CANCEL",state="OK",ariel_id=log.search_id(key))
+            await client.cleanup_search(key)
+            log.event("aql","CLEANUP",state="OK",ariel_id=log.search_id(key))
     elapsed = round((monotonic() - began) * 1000)
     if not preview:
+        log.query_end(log.query_outcome(None if status=="완료" else status), config.get("id"),len(rows),elapsed,key)
         db.add(Execution(offense_id=event["id"], policy_id=config.get("id"), user_id=user,
                          stage=("test-" if test else "") + stage, query=query, status=status,
                          count=len(rows), elapsed_ms=elapsed))

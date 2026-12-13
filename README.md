@@ -2,9 +2,19 @@
 
 IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과 Excel 상세자료를 준비하는 보안 담당자용 웹 시스템이다. 담당자가 수신자와 내용을 검토하고 명시적으로 승인하면 발송하고, 이후의 소명 처리까지 추적하는 것을 목표로 한다.
 
-**STEP 3**에서는 업무 시스템, 로그소스, 정책, 룰 매핑, 탐지 예외, 가상 명단, Mock 탐지 건과 대상자별 로그를 PostgreSQL에 저장한다. 대시보드 통계는 STEP 2의 고정 예시다. 수집 결과는 [탐지 현황](http://127.0.0.1:5173/detections)과 [소명 처리](http://127.0.0.1:5173/responses)에서 확인한다. 업무 양식, 승인과 발송은 후속 단계다.
+**STEP 3**에서는 업무 시스템, 로그소스, 정책, 룰 매핑, 탐지 예외, 가상 명단, Mock 탐지 건과 대상자별 로그를 PostgreSQL에 저장한다. 수집 결과는 [탐지 현황](http://127.0.0.1:5173/detections)과 [소명 처리](http://127.0.0.1:5173/responses)에서 확인한다. 업무 양식, 승인과 발송은 후속 단계다.
 
 **STEP 3-1**에서 [API 연동 설정](http://127.0.0.1:5173/integrations)에 Mock 및 Real 수동 시험, 응답 구조와 정책 필드 미리보기, 로그소스·룰 비교와 선택 등록을 추가했다. [QRadar 연동 시험 안내](docs/QRADAR_INTEGRATION.md)에 준비 절차와 복귀 방법을 정리했다. 실제 운영 콘솔과의 호환성은 현장에서 확인해야 한다.
+
+Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
+
+> **현재 범위:** 탐지와 소명 진행 상태는 Mock 기반이다. Real 모드는 수동 연결 진단 도구일 뿐, 실제 QRadar Offense 수집 파이프라인은 아직 연결되지 않았다. 실제 QRadar 접속과 메일 발송은 검증하거나 수행하지 않았다. 메일 템플릿, 대상자별 Excel 생성, 승인 및 발송 기능도 미완료다.
+
+### 소명 진행 관리
+
+[대시보드](http://127.0.0.1:5173/)에서 전체 기간의 소명 통계를 누르면 [소명 처리](http://127.0.0.1:5173/responses) 목록에 해당 조건이 적용된다. 대상자나 상태를 눌러 변경할 상태와 사유, 소명 내용, 검토 의견을 저장한다. 완료 건은 **재오픈 → 소명 저장**으로 다시 진행한다. 체크박스를 선택하면 여러 건의 상태를 한 번에 변경할 수 있다. [소명 이력](http://127.0.0.1:5173/history)에서 변경 기록을 확인한다.
+
+소명 진행 상태는 메일이나 QRadar에 영향을 주지 않는다. 기존 DB 사용 시 [진행 상태 마이그레이션](backend/migrations/versions/9f72d43c315a_subject_progress.py)을 적용한다. Compose는 시작할 때 자동 적용한다. 집계 기준과 API는 [STEP 3 안내](docs/STEP3.md#progress)에 정리했다.
 
 ## STEP 3 시연 순서
 
@@ -91,7 +101,7 @@ if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -D
 
 ### 테스트
 
-로컬 의존성 설치 후 저장소 루트에서 실행한다. 브라우저 테스트는 설치된 Google Chrome을 사용한다. 기본 설정은 이미 실행 중인 프로젝트 서버를 재사용한다. 서버가 없으면 Playwright가 독립 실행 서버를 띄우고 테스트 후 종료한다.
+로컬 의존성 설치 후 저장소 루트에서 실행한다. 브라우저 테스트는 설치된 Google Chrome을 사용한다. 기본 브라우저 테스트는 격리된 테스트 API와 Vite 서버를 별도 포트에서 띄우며 기존 Compose 서버나 DB를 재사용하지 않는다.
 
 ```powershell
 .\backend\.venv\Scripts\python.exe -m pytest -q
@@ -103,8 +113,9 @@ npm.cmd --prefix frontend run test:workflow
 - `GET /api/v1/health`는 정상일 때 HTTP 200과 `{"status":"ok"}`를 반환한다. API 프로세스만 확인하고 DB, QRadar, 메일 서버에 접속하지 않는다.
 - 웹은 연결 상태를 30초마다 확인한다. 백엔드를 중지해도 기본 화면은 유지되고 연결 실패 상태가 표시된다.
 - `test:workflow`는 별도 로컬 포트 18131, 18132와 메모리 DB를 사용한다. 임직원 명단 교체와 정책 편집은 시연 DB에 영향을 주지 않는다.
-- 대시보드 예시는 `frontend/src/demo.ts`, 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
+- 대시보드는 DB의 소명 통계와 탐지 목록을 사용한다. 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
 - `npm.cmd --prefix frontend run test:postgres`는 **실행 중인 Mock Compose DB에 시연 데이터를 추가**한다. 시스템 가상 별빛포털, 로그소스 9601, 룰 9651, 정책 및 Offense 960001을 웹에서 등록한다. 재시작 후 등록을 생략하려면 PowerShell에서 `$env:VERIFY_ONLY='1'`을 지정하고 같은 명령을 실행한다. 검증 후 `Remove-Item Env:VERIFY_ONLY`로 해제한다.
+- 2026-12-13 최종 검증: Backend Pytest 68개, 기본 브라우저 4개, 업무 흐름 브라우저 8개가 통과했다. TypeScript 검사와 Production Build도 통과했다. 격리 PostgreSQL에서 Backend 재시작 후 소명 상태·이력 영속성을 확인했다. Offline Dev 패키지에서도 오프라인 Python 설치, Pytest 68개, npm 설치와 Production Build를 통과했다. 오프라인 패키지별 상세 결과는 [인수인계](docs/HANDOVER.md)에 기록한다.
 - 주요 코드는 `backend/app/api/v1`, `backend/app/core`, `frontend/src/components`, `frontend/src/pages`에 있다. 메뉴와 경로는 `frontend/src/navigation.ts`에서 관리한다.
 
 ## 후속 작업 · 소명자료 미리보기
@@ -144,3 +155,7 @@ npm.cmd --prefix frontend run test:workflow
 | 테스트 및 실행 환경 | Pytest, Docker Compose |
 
 실제 메일 양식, Excel 양식, 원본 필드, 집계 기준 등은 [미확정 사항](docs/REQUIREMENTS.md#decisions)으로 관리한다. 위 기술 스택에는 후속 작업에서 도입할 기술도 포함한다.
+
+### 폐쇄망 장애 진단
+
+Windows 및 Docker 오프라인 배포판의 진단 스크립트와 로그 해석은 [장애 대응 안내](docs/TROUBLESHOOTING.md)를 따른다. 웹 화면은 시스템 관리 → 시스템 진단 및 로그에서 연다.

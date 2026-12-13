@@ -9,6 +9,9 @@ export async function request<T = unknown>(path: string, method = 'GET', data?: 
     body: multipart ? data : JSON.stringify(data),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     cache: 'no-store',
+  }).catch(error=>{
+    if (!signal?.aborted) window.dispatchEvent(new Event('qrm-fetch-error'))
+    throw error
   })
   if (!response.ok) {
     const error = await response.json().catch(() => null)

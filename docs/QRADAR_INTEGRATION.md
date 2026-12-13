@@ -2,6 +2,10 @@
 
 **현재 확인 범위**는 Mock, 합성 HTTP 응답, 로컬 Docker Compose다. 운영 콘솔의 통신, 권한, 지원 버전과 필드 호환성은 현장 시험이 필요하다. [API 연동 설정](http://127.0.0.1:5173/integrations)에서만 Real 요청을 수동으로 실행한다. 상단 API 상태는 로컬 FastAPI의 상태다. 탐지 수집, 정책 편집 화면의 Mock 실행과 소명 처리는 계속 가상 데이터를 사용한다.
 
+**이 저장소의 현재 검증에서는 실제 QRadar에 접속하지 않았다.** Real 모드의 수동 진단은 실제 수집 파이프라인이 아니다. 실제 Offense 수집은 STEP 3-2 미완료 작업이며, 메일 템플릿·Excel 산출·검토/승인·발송 기능도 구현되지 않았다.
+
+Windows Portable 기본 접속 주소는 [127.0.0.1:8000](http://127.0.0.1:8000/integrations)이다. 아래 개발 환경의 5173 주소는 Portable 웹 포트로 대체한다. 사설 CA는 설정 화면 또는 데이터 경로의 config/ca.pem에 지정한다. API 연동 설정의 **VDI 사전 점검**에서 로컬 환경과 TCP·인증서 점검을 각각 실행할 수 있다. 사전 통신 점검은 직접 연결을 사용하고 토큰을 전송하지 않는다. Docker 전용 명령은 Windows 직접 실행 시 생략한다.
+
 ## 1. 사전 준비
 
 - 승인된 단말과 콘솔 FQDN, 포트, 신뢰할 CA 체인, 시험 가능 시간, 조회해도 되는 Offense 한 건과 사용자 식별 기준을 담당자와 확인한다. 로컬 웹에는 사용자 인증이 없다. 개인 전용 단말의 루프백에서 단일 백엔드 프로세스로 실행하고 포트 공개, 화면 녹화, HAR 저장, 디버그 로그를 끈다. 설정은 같은 서버에 접속한 화면이 공유한다.
@@ -46,7 +50,7 @@ docker compose exec -T backend python -c "import socket,ssl,os,sys; h=sys.argv[1
 2. Real을 선택하고 `https://console.example.invalid` 형식의 콘솔 원점만 입력한다. 필요하면 포트를 지정하고 `/api`, 계정, 쿼리 문자열은 붙이지 않는다. 버전은 비워 둔다. 자동 수집은 꺼 둔다.
 3. 전용 토큰은 비밀 관리 도구로 백엔드 환경변수 `QRADAR_SEC_TOKEN`에 주입하거나 로컬 화면의 비밀번호 칸을 통해 서버 메모리에만 적용한다. 환경변수를 쓸 때는 같은 콘솔의 `QRADAR_CONSOLE_URL`도 함께 지정한다. 저장된 토큰과 CA 본문은 다시 반환하지 않는다. 주소 변경 시 이전 토큰을 이어받지 않는다. 개발 서버를 공유하거나 브라우저 자동 완성에 저장하지 않는다.
 4. **설정 적용**은 연결을 실행하지 않는다. **인증 · 버전 → Real 테스트 실행**으로 `SEC` 헤더를 보내고 `Version` 없이 [지원 버전 목록](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--help-versions-GET.html)을 확인한다. 제거된 버전은 표시하지 않는다. 콘솔의 대화형 API 문서와 대조해 지원 중인 버전을 선택해 입력하고 다시 적용한다. 이 조회의 성공만으로 개별 API의 접근 권한을 판단할 수 없다. [IBM 인증 및 버전 안내](https://www.ibm.com/docs/en/qradar-common?topic=api-endpoint-documentation-supported-versions)를 참고한다.
-5. 나머지 요청에는 `SEC`, `Version`, `Accept: application/json`을 보낸다. 연결 기본 제한은 5초, 검색은 20초, 결과는 10건, 조회 기간은 60분이다. 처음에는 결과 1`5건과 짧은 정책 기간을 사용한다. 설정 상한은 각각 30초, 120초, 100건, 1,440분이다. 자동 수집 설정과 주기(기본 30분)는 값만 보관하고 예약 작업은 실행하지 않는다.
+5. 나머지 요청에는 `SEC`, `Version`, `Accept: application/json`을 보낸다. 연결 기본 제한은 5초, 검색은 20초, 결과는 10건, 조회 기간은 60분이다. 처음에는 결과 1~5건과 짧은 정책 기간을 사용한다. 설정 상한은 각각 30초, 120초, 100건, 1,440분이다. 자동 수집 설정과 주기(기본 30분)는 값만 보관하고 예약 작업은 실행하지 않는다.
 
 화면 설정은 현재 서버 프로세스에서만 유효하다. 재시작하면 `QRADAR_MODE`(기본 `mock`), `QRADAR_CONSOLE_URL`, `QRADAR_VERSION`, `QRADAR_SEC_TOKEN`, `QRADAR_CA_FILE`과 기본 제한으로 초기화된다. 환경변수가 컨테이너 관리자에게 보일 수 있다. `docker inspect`와 값이 펼쳐진 Compose 설정을 공유하지 않는다.
 

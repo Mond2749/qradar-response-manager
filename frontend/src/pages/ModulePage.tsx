@@ -1,10 +1,12 @@
+import { Diagnostics } from './Diagnostics'
 import { Integration } from './Integration'
 import { PageTitle } from '../components/Layout'
 import { Table } from '../components/Table'
 import { Registry } from './Registry'
 import { Catalog } from './Catalog'
 import { Rules } from './Rules'
-import { Detections, Responses } from './Detections'
+import { Responses, ResponseHistory } from './Responses'
+import { Detections } from './Detections'
 import { Employees } from './Employees'
 import '../modules.css'
 import type { MenuItem } from '../navigation'
@@ -18,11 +20,13 @@ export function ModulePage({ item }: { item: MenuItem }) {
     case '/sources':
     case '/exceptions':
       return <Registry key={item.path} title={item.label} exceptions={item.path === '/exceptions'}/>
+    case '/diagnostics': return <Diagnostics/>
     case '/integrations': return <Integration/>
     case '/rules': return <Rules/>
     case '/employees': return <Employees/>
     case '/detections': return <Detections/>
     case '/responses': return <Responses/>
+    case '/history': return <ResponseHistory/>
   }
   return (
     <>

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from time import monotonic
 
+from .. import diagnostics as log
 from ..aql import QueryError, render
 from .live import OFFENSES, RULES, SEARCHES, SOURCES, VERSIONS, RemoteError
 
@@ -102,6 +103,24 @@ async def policy_search(client, options, policy, probe, authorize):
 
 
 async def inspect(client, options, probe, policy, authorize):
+    token = log.SEARCH.set(log.new_id() if probe.kind=="ariel" else "")
+    try:
+        if probe.kind=="ariel":
+            log.event("aql","SEARCH",state="BEGIN",policy_id=probe.policy_id,masked=True)
+        report = await _inspect(client,options,probe,policy,authorize)
+        code = log.query_outcome(report["error"])
+        if probe.kind=="ariel":
+            log.query_end(code,probe.policy_id,report["count"],report["elapsed_ms"],getattr(client,"last_key",None))
+        if options.mode=="mock" or code=="MAPPING":
+            log.event("qradar_api",code if code!="OK" else "PROBE","INFO" if report["success"] else "ERROR",
+                      method="POST" if probe.kind=="ariel" else "GET",endpoint=PATHS[probe.kind],action=probe.kind,
+                      mode=options.mode,version=options.version,count=report["count"],elapsed_ms=report["elapsed_ms"])
+        return report
+    finally:
+        log.SEARCH.reset(token)
+
+
+async def _inspect(client, options, probe, policy, authorize):
     start = monotonic()
     path = PATHS[probe.kind]
     report = {"path": path, "success": False, "fields": [], "count": 0, "error": None}

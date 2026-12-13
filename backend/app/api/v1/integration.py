@@ -4,15 +4,18 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ... import diagnostics as log
 from ...aql import QueryError
 from ...catalog import policy_data, rule_data
 from ...classification import excluded_by
 from ...database import DB, require
 from ...models import ExceptionCondition, Extraction, LogSource, Policy, Rule, RuleMapping
 from ...qradar import create_client
+from ...vdi import check_https, local_checks
 from ...qradar.inspect import inspect
 from ...qradar.options import Options
 
@@ -69,6 +72,7 @@ def change(data: Options, request: Request):
             data.model_copy(update={"verify_ssl": True}).ssl_context()
     except (ValueError, ssl.SSLError):
         raise HTTPException(422, "CA 인증서의 PEM 형식을 확인하세요.") from None
+    request.app.state.last_checks = {}
     request.app.state.connection = data
     return data.public()
 
@@ -124,6 +128,21 @@ def run_probe(request, db, data):
         raise HTTPException(409, "다른 Real 검색이 진행 중입니다. 정리 완료 후 다시 시도하세요.")
     try:
         report = asyncio.run(inspect(client, options, data, policy, authorize))
+        if request.app.state.connection is options:
+            checks = request.app.state.last_checks
+            if data.kind=="auth":
+                checks["API 인증"] = "성공" if report["success"] else "실패"
+                versions = report.get("versions",[])
+                checks["API 버전"] = ("미확인" if not versions or not options.version else
+                                     "지원" if options.version in versions else "불일치")
+                if checks["API 버전"]=="불일치":
+                    log.event("qradar_api","VERSION","ERROR",version=options.version,mode=options.mode)
+            if data.kind=="ariel":
+                checks["Ariel Search"] = "성공" if report["success"] else "실패"
+            if report.get("http_status")==401:
+                checks["API 인증"]="실패 · 401"
+            if "버전" in (report.get("error") or ""):
+                checks["API 버전"]="불일치 또는 미설정"
         return safe(report, options.token.get_secret_value())
     finally:
         if limited:
@@ -147,6 +166,8 @@ def probe(data: Probe, request: Request, response: Response):
 
 @router.post("/register")
 def register(data: Selection, request: Request, db: DB):
+    if request.app.state.empty_profile and data.mode == "mock":
+        raise HTTPException(409, "Mock 항목은 별도의 시연 DB에서 등록하세요.")
     report = run_probe(request, db, Probe(kind=data.kind, mode=data.mode, offset=data.offset))
     if not report["success"]:
         raise HTTPException(409, report["error"])
@@ -165,3 +186,28 @@ def register(data: Selection, request: Request, db: DB):
             continue
         count += 1
     return {"added": count}
+
+
+class Preflight(BaseModel):
+    address: str = Field("", max_length=512)
+
+
+@router.post("/preflight")
+def preflight(data: Preflight, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    state = request.app.state
+    if data.address.strip():
+        results = check_https(data.address.strip(), state.connection)
+        state.last_checks.update({"TCP 443":results.get("TCP 443","미확인"),
+                                  "HTTPS 인증서":results.get("HTTPS 인증서","미확인")})
+        return results
+    results = local_checks(state.settings.backend_port, state.settings.postgres_port)
+    results["Backend"] = "실행 중"
+    results["데이터 모드"] = "빈 DB · 업무 시험" if state.empty_profile else "Mock 시연"
+    try:
+        with state.engine.connect() as connection:
+            results["PostgreSQL"] = "연결 성공 · " + connection.scalar(text("show server_version"))
+    except SQLAlchemyError:
+        log.event("postgresql","DB_ERROR","ERROR")
+        results["PostgreSQL"] = "연결 실패 또는 버전 확인 불가"
+    return results

@@ -45,3 +45,8 @@ async def api(application):
     app = application
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1/") as client:
         yield client
+
+
+@pytest.fixture(autouse=True)
+def isolated_logs(monkeypatch,tmp_path):
+    monkeypatch.setenv("QRM_DATA",str(tmp_path))

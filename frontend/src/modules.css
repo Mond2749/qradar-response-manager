@@ -69,3 +69,18 @@
 .probe-result { border-top: 1px solid var(--line); padding-top: 16px; }
 .connection form > button { justify-self: start; }
 @media (max-width: 1050px) { .connection-grid { grid-template-columns: minmax(0,1fr); } }
+.module .case-filters { align-items: end; }
+.module .case-filters input[type=search] { width: 200px; }
+.case-filters select { max-width: 220px; }
+.module .btn:disabled:not(:active) { cursor: not-allowed; }
+.module .case-selected td { background: var(--tint); }
+.module input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--blue); vertical-align: middle; }
+.module .badge.excluded { --tone: var(--muted); }
+.module dialog:has(.case-editor) { width: min(920px, 94vw); }
+.case-editor { padding: 16px; background: var(--faint); border-radius: 10px; }
+.case-editor textarea { resize: vertical; }
+.case-editor p, .case-history { font-size: 13px; }
+.case-history p, .case-log td:nth-last-child(-n+2) { overflow-wrap: anywhere; white-space: pre-wrap; }
+.case-log td:nth-last-child(-n+2) { min-width: 145px; max-width: 260px; padding-block: 12px; }
+.batch-preview { max-height: 215px; overflow: auto; }
+.batch-preview li { display:flex; justify-content:space-between; gap:12px; padding:7px 0; }

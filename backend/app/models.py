@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import func, JSON, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import CheckConstraint, func, JSON, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -100,10 +100,16 @@ class Employee(Base):
     email: Mapped[str]
 
 
+PROGRESS_STATES = ("소명 대기", "소명 진행 중", "회신 완료", "검토 중", "소명 완료", "재소명 요청", "소명 제외")
+
+
 class Subject(Base):
     __tablename__ = "subject_case"
     __table_args__ = (
         UniqueConstraint("offense_id", "user_id", "policy_id", name="uq_case_policy"),
+        CheckConstraint(f"progress IN {PROGRESS_STATES!r}", name="ck_case_progress"),
+        CheckConstraint("(progress = '소명 완료') = (completed_at IS NOT NULL)", name="ck_case_completed"),
+        CheckConstraint("progress <> '소명 제외' OR trim(exclusion_reason) <> ''", name="ck_case_exclusion"),
         UniqueConstraint("id", "offense_id", "user_id", "user_name"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -114,7 +120,29 @@ class Subject(Base):
     config: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     roster_id: Mapped[int] = mapped_column(ForeignKey("roster_import.id"))
     email: Mapped[str | None]
-    status: Mapped[str]
+    status: Mapped[str]  # 명단 이메일 매핑 결과
+    progress: Mapped[str] = mapped_column(default="소명 대기", server_default="소명 대기", index=True)
+    progress_version: Mapped[int] = mapped_column(default=0, server_default="0")
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_comment: Mapped[str] = mapped_column(default="", server_default="")
+    response_text: Mapped[str] = mapped_column(default="", server_default="")
+    exclusion_reason: Mapped[str] = mapped_column(default="", server_default="")
+
+
+class ProgressHistory(Base):
+    __tablename__ = "subject_progress_history"
+    __table_args__ = (UniqueConstraint("subject_id", "version", name="uq_progress_version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subject_case.id"))
+    version: Mapped[int]
+    previous: Mapped[str]
+    current: Mapped[str]
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    actor: Mapped[str]
+    reason: Mapped[str]
+    review_comment: Mapped[str]
+    response_text: Mapped[str]
+    exclusion_reason: Mapped[str]
 
 
 class LogRow(Base):

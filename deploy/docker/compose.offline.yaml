@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: qrm-vdi-postgres:17.12
+    pull_policy: never
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_DB: qrm
+      POSTGRES_USER: qrm
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qrm -d qrm"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  backend:
+    image: qrm-vdi-api:0.1.0-diag
+    pull_policy: never
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: qrm
+      POSTGRES_USER: qrm
+      QRADAR_MODE: mock
+      QRM_LOOPBACK_COMPOSE: "1"
+      QRM_DATA: /data
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      QRM_LOG_MB: ${QRM_LOG_MB:-10}
+      QRM_LOG_BACKUPS: ${QRM_LOG_BACKUPS:-5}
+      QRM_PROFILE: ${QRM_PROFILE:-empty}
+    volumes:
+      - ./data/logs:/data/logs
+      - ./data/exports:/data/exports
+    secrets: [db_password]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${QRM_WEB_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  frontend:
+    image: qrm-vdi-web:0.1.0-diag
+    pull_policy: never
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${QRM_FRONT_PORT:-5173}:8080"
+volumes:
+  pgdata:
+secrets:
+  db_password:
+    file: ./data/config/${QRM_PROFILE:-empty}.pwd

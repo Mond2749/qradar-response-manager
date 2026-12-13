@@ -6,7 +6,7 @@ test('백엔드 연결 및 전체 메뉴 이동', async ({ page }) => {
   await page.goto('/')
   expect(await (await health).json()).toEqual({ status: 'ok' })
   await expect(page.getByText('API 연결됨')).toBeVisible()
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(17)
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(18)
   for (const item of groups.flatMap(group => group.items)) {
     await page.getByRole('link', { name: item.label, exact: true }).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.label)

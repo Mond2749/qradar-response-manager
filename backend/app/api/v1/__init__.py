@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from .health import router as health_router
-from . import catalog, detections, employees, mock, settings, integration
+from . import catalog, detections, employees, mock, settings, integration, progress, diagnostic
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(health_router)
@@ -11,3 +11,5 @@ router.include_router(detections.router)
 router.include_router(employees.router)
 router.include_router(settings.router)
 router.include_router(integration.router)
+router.include_router(progress.router)
+router.include_router(diagnostic.router)

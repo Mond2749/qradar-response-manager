@@ -1,20 +1,19 @@
-import { dayLabel, recent } from '../demo'
+import { Link } from 'react-router-dom'
+import type { Offense } from '../api/types'
+import { Status } from './Controls'
 import { Table } from './Table'
 
-const badge = { '대기': 'waiting', '진행 중': 'active', '완료': 'done' }
-
-export function DetectionTable({ limit }: { limit?: number }) {
+export function DetectionTable({ rows }: { rows: Offense[] }) {
   return (
-    <Table columns={['탐지 일시', '서비스', '탐지 정책', '대상자 수', '소명 상태']}>
-      {recent.slice(0, limit).map(([time, service, policy, count, status]) => (
-        <tr key={time}>
-          <td className="timestamp">{dayLabel(0, true)} {time}</td>
-          <td>{service}</td>
-          <td className="font-medium">{policy}</td>
-          <td>{count}명</td>
-          <td><span className={`badge ${badge[status]}`}>{status}</span></td>
-        </tr>
-      ))}
+    <Table columns={['Offense', '탐지 일시 (KST)', '시스템', '탐지 정책', '소명 건수', '탐지 처리 상태']}>
+      {rows.map(row => <tr key={row.id}>
+        <td><Link className="text-link" to={'/detections?offense=' + row.id}>#{row.id}</Link></td>
+        <td className="timestamp">{new Date(row.detected_at).toLocaleString('sv-SE',{timeZone:'Asia/Seoul'})}</td>
+        <td>{row.service || '—'}</td>
+        <td className="font-medium">{row.policy || '—'}</td>
+        <td>{row.count}건</td>
+        <td><Status value={row.status}/></td>
+      </tr>)}
     </Table>
   )
 }

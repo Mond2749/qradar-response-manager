@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     )
 
     backend_port: int = Field(8000, ge=1, le=65535)
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARN", "WARNING", "ERROR"] = "INFO"
     qradar_mode: Literal["mock", "real"] = "mock"
     qradar_console_url: str = ""
     qradar_sec_token: SecretStr = SecretStr("")

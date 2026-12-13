@@ -146,12 +146,17 @@ class MockQRadarClient(QRadarClient):
     async def query_logs(self, *, event_id, aql, **scope):
         if not self.demo:
             return QueryResult()
+        from .. import diagnostics as log
         key = await self.start_search(int(event_id), aql, **scope)
+        self.last_key = key
         try:
             while (state := await self.search_status(key)) == "RUNNING":
                 pass
             if state == "TIMEOUT":
+                await self.cancel_search(key)
+                log.event("aql","CANCEL",state="OK",ariel_id=log.search_id(key))
                 return QueryResult(state="timeout")
             return await self.search_result(key)
         finally:
             await self.cleanup_search(key)
+            log.event("aql","CLEANUP",state="OK",ariel_id=log.search_id(key))

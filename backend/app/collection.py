@@ -149,7 +149,9 @@ async def collect(db, client, extended=False, key=None):
             for plan in result.plans:
                 batches.append((plan, await extract(db, client, plan, event)))
         except QueryError as exc:
+            from . import diagnostics as log
             reason = str(exc)
+            log.event("workflow",log.query_outcome(reason),"ERROR",policy_id=plan.get("id"))
             state = reason if reason in ("조회 실패", "시간 초과", "식별 오류") else "검토 필요"
             decision(db, offense, state, reason)
             continue

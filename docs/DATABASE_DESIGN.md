@@ -6,6 +6,21 @@
 
 [필드 매핑 마이그레이션](../backend/migrations/versions/c25f4463ebdc_field_mapping.py)은 `extraction.field_mapping` JSON 열을 추가한다. 기존 행의 기본값은 빈 객체다. 사용자 ID와 이름은 기존 전용 열을 사용한다. [연동 시험](QRADAR_INTEGRATION.md)의 토큰·CA, 응답 본문과 검색 이력은 저장하지 않는다. 선택한 신규 카탈로그만 기존 룰·로그소스 테이블에 추가한다.
 
+### 소명 진행 상태와 이력
+
+[진행 상태 마이그레이션](../backend/migrations/versions/9f72d43c315a_subject_progress.py)은 기존 `subject_case`의 `(offense_id, user_id, policy_id)` 고유 키를 그대로 사용한다. 기존 행에도 소명 대기와 버전 0을 부여하고 과거에 담당자가 변경한 것처럼 이력을 만들지 않는다.
+
+| 저장 위치 | 내용 |
+| --- | --- |
+| `offense.status` | 탐지 수집·분류 결과 |
+| `subject_case.status` | 이메일 매핑 판정 |
+| `subject_case.progress`, `progress_version` | 7개 소명 진행 상태 중 하나와 수정 충돌 검사용 버전 |
+| `completed_at`, `exclusion_reason` | 시간대 포함 완료 시각과 현재 제외 사유. DB에서 완료 시각과 상태의 일치, 제외 사유 필수 조건을 검사한다. |
+| `review_comment`, `response_text` | 개별 담당자 검토 의견과 소명 내용 |
+| `subject_progress_history` | 대상자 건 FK, 버전, 전후 상태, 변경 시각·담당자·사유, 당시 검토 의견·소명 내용·제외 사유. 건과 버전 조합에 유일성 제약을 둔다. |
+
+현재 상태와 변경 내역은 하나의 트랜잭션으로 반영한다. 대상자 건을 삭제하거나 재생성하지 않는다. 향후 발송 이력은 독립 관리한다.
+
 ## STEP 3 추가 스키마
 
 [통합 마이그레이션](../backend/migrations/versions/3220cdc9ff1c_integrated.py)은 기존 소명 건의 정책 ID와 수집 당시 설정을 먼저 채운 뒤 고유 키를 변경한다. 같은 Offense와 사용자에 중복된 기존 정책 건이 있다면 자동으로 지우거나 합치지 않는다. 적용 전 데이터를 검토한다.
