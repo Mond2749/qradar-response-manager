@@ -99,7 +99,13 @@ START '{{start_time}}' STOP '{{end_time}}'
 3. **Real 테스트 실행** 시 백엔드 프로세스당 한 번에 한 건만 검색한다. 출발지 IP는 영역 식별자를 제외한 IPv4 또는 IPv6 주소만 받는다. 서버는 허용 로그소스와 두 설정 중 작은 결과 한도를 적용한다. [검색 생성](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-POST.html) 후 [상태 확인](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-GET.html)을 반복한다. 완료되면 [결과](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-results-GET.html)를 조회한다. 미완료 검색은 [취소](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-POST.html)를 시도하고 이번 요청이 생성한 검색만 [정리](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-DELETE.html)한다. QRadar 운영 설정이나 Offense 상태를 변경하는 경로는 없다.
 4. 응답 필드, 마스킹된 구조, 매핑별 값이 있는 행 수와 검증 결과를 확인한다. 사용자 ID·이름 누락, 같은 ID의 이름 충돌, 요청 사용자 불일치와 범위 밖 소스는 실패 처리한다. 실패 시 열 이름을 확인해 정책을 수정한다. Offense 방식에서는 복수 사용자를 구분해 인원수만 센다. **이 연동 설정의 진단용 Ariel 검색**은 소명 대상이나 원본 로그를 저장하지 않으며, 실제 저장이 필요한 업무 수집은 위의 STEP 4 절차에서만 실행한다.
 
-## 6. 실패 대응과 종료
+## 6. 진단 결과 내보내기
+
+진단 결과에서 **진단 결과 내보내기**를 선택하면 반출 전에 JSON 미리보기를 표시한다. 파일에는 진단 종류, 고정된 API 경로, 상태 코드, 소요 시간, 건수, Trace ID, 응답 필드명과 값이 마스킹된 구조만 포함한다. Offense ID, 호출별 동적 경로, 정규화 값, 원본 응답, AQL과 오류 상세는 내보내지 않는다. Trace ID는 별도로 복사할 수 있다.
+
+필드명이나 구조 키가 내부 호스트·정책·사용자 정보를 노출할 수 있으므로 미리보기를 직접 확인하고 승인된 환경에서만 복사하거나 다운로드한다. 자동 마스킹은 회사의 자료 반출 승인을 대신하지 않는다.
+
+## 7. 실패 대응과 종료
 
 | 표시 | 조치 |
 | --- | --- |

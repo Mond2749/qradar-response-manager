@@ -143,7 +143,9 @@ def run_probe(request, db, data):
                 checks["API 인증"]="실패 · 401"
             if "버전" in (report.get("error") or ""):
                 checks["API 버전"]="불일치 또는 미설정"
-        return safe(report, options.token.get_secret_value())
+        report = safe(report, options.token.get_secret_value())
+        report["trace_id"] = log.TRACE.get()
+        return report
     finally:
         if limited:
             lock.release()

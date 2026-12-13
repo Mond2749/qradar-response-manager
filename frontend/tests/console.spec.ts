@@ -64,13 +64,26 @@ test('QRadar에서 조회한 API Version을 선택 설정에 적용', async ({ p
     search_timeout: 30, max_rows: 10, max_minutes: 60, interval_minutes: 60,
   } }))
   await page.route('**/api/v1/integration/probe', route => route.fulfill({ json: {
-    path: '/api/help/versions', success: true, http_status: 200, count: 2,
-    fields: [], elapsed_ms: 12, versions: ['34.5', '34.6'], calls: [],
+    path: '/api/siem/offenses/9234', trace_id: 'trace-example-001',
+    success: true, http_status: 200, count: 2, fields: ['user_id'],
+    structure: { user_id: '*** (str)' }, normalized: [{ user_id: 'hidden-demo' }],
+    elapsed_ms: 12, versions: ['34.5', '34.6'], calls: [],
   } }))
   await page.goto('/integrations')
   await page.getByRole('button', { name: 'Real 테스트 실행' }).click()
   const versions = page.getByLabel('지원 API Version 선택')
   await expect(versions).toBeVisible()
+  await page.getByRole('button', { name: '진단 결과 내보내기' }).click()
+  const preview = page.getByRole('dialog', { name: '진단 결과 반출 전 검토' }).locator('pre')
+  await expect(preview).toContainText('/api/help/versions')
+  await expect(preview).toContainText('trace-example-001')
+  await expect(preview).not.toContainText('hidden-demo')
+  await expect(preview).not.toContainText('9234')
+  await page.getByLabel('승인된 환경에서 검토를 마쳤습니다.').check()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'JSON 다운로드' }).click()
+  expect((await download).suggestedFilename()).toMatch(/^qradar-diagnostic-/)
+  await page.getByRole('button', { name: '닫기' }).click()
   await versions.selectOption('34.6')
   await expect(page.getByRole('textbox', { name: 'API Version' })).toHaveValue('34.6')
 })

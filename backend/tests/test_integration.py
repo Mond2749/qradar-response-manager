@@ -29,6 +29,7 @@ async def configure(api, **changes):
 async def check(api, kind, **params):
     result = await api.post(PATH + "probe", json={"kind": kind, "mode": "real", **params})
     assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+    assert result.json()["trace_id"] == result.headers["x-request-id"]
     assert all(x not in result.text for x in (SECRET, "private-demo", "hidden-demo"))
     return result.json()
 

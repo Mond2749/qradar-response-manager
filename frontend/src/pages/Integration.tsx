@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { Settings2, Plug, Play, ShieldCheck } from 'lucide-react'
+import { Settings2, Plug, Play, ShieldCheck, Copy, Download } from 'lucide-react'
 import { request } from '../api/client'
 import type { Policy } from '../api/types'
 import { useAction, useData } from '../api/useData'
-import { Feedback, Submit } from '../components/Controls'
+import { Dialog, Feedback, Submit } from '../components/Controls'
 import { Table } from '../components/Table'
 
 const tasks = { auth: '인증 · 버전', offenses: 'Offense', sources: '로그소스', rules: '룰', ariel: 'Ariel 검색' }
@@ -25,6 +25,7 @@ type Options = {
 }
 type Report = {
   path: string
+  trace_id: string
   success: boolean
   http_status: number | null
   count: number
@@ -40,9 +41,79 @@ type Report = {
   calls: { method: string; path: string; status: number }[]
 }
 
+const exportPaths: Record<Kind, string> = {
+  auth: '/api/help/versions',
+  offenses: '/api/siem/offenses',
+  sources: '/api/config/event_sources/log_source_management/log_sources',
+  rules: '/api/analytics/rules',
+  ariel: '/api/ariel/searches',
+}
+
+function ExportReview({ kind, mode, apiVersion, result, close }: {
+  kind: Kind; mode: Options['mode']; apiVersion: string; result: Report; close: () => void
+}) {
+  const [approved, approve] = useState(false)
+  const [error, setError] = useState('')
+  const exportedAt = new Date().toISOString()
+  const json = JSON.stringify({
+    schema_version: 1,
+    exported_at: exportedAt,
+    mode,
+    diagnostic: {
+      check: tasks[kind],
+      endpoint: exportPaths[kind],
+      api_version: apiVersion || null,
+      api_version_compatibility: !result.versions ? '미확인'
+        : !apiVersion ? '버전 미설정'
+          : result.versions.includes(apiVersion) ? '지원' : '불일치',
+      success: result.success,
+      http_status: result.http_status,
+      elapsed_ms: result.elapsed_ms,
+      count: result.count,
+      trace_id: result.trace_id,
+      call_count: result.calls.length,
+      supported_versions: result.versions,
+    },
+    response_structure: {
+      fields: result.fields,
+      sample_shape: result.structure,
+    },
+  }, null, 2)
+
+  function download() {
+    try {
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `qradar-diagnostic-${exportedAt.replace(/[:.]/g, '-')}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setError('진단 파일을 다운로드하지 못했습니다.')
+    }
+  }
+
+  return <Dialog title="진단 결과 반출 전 검토" close={close}>
+    <p>아래 파일에는 응답 필드명과 구조가 포함됩니다. 내부 호스트명, IP, 사용자·정책 식별정보가 없는지 확인하세요. 자동 마스킹은 회사의 반출 승인을 대신하지 않습니다.</p>
+    <pre className="max-h-96 overflow-auto">{json}</pre>
+    <label className="check"><input type="checkbox" checked={approved} onChange={event => approve(event.target.checked)}/>
+      승인된 환경에서 검토를 마쳤습니다.</label>
+    <Feedback error={error}/>
+    <div className="flex flex-wrap justify-end gap-2">
+      <button className="btn" disabled={!approved} onClick={() => {
+        void Promise.resolve().then(() => navigator.clipboard.writeText(json))
+          .then(() => setError('')).catch(() => setError('진단 결과를 복사하지 못했습니다.'))
+      }}><Copy size={15}/>JSON 복사</button>
+      <button className="btn primary" disabled={!approved} onClick={download}><Download size={15}/>JSON 다운로드</button>
+    </div>
+  </Dialog>
+}
+
 function Diagnostics({ options, onVersions }: { options: Options; onVersions: (versions: string[]) => void }) {
   const [kind, choose] = useState<Kind>('auth')
   const [result, show] = useState<Report>()
+  const [reviewExport, setReviewExport] = useState(false)
+  const [traceCopyError, setTraceCopyError] = useState('')
   const [offset, page] = useState(0)
   const [ids, select] = useState<number[]>([])
   const policies = useData<Policy[]>('/policies')
@@ -94,6 +165,15 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
     </form>
     <Feedback error={action.error || result?.error || policies.error} notice={action.notice}/>
     {result && <div className="probe-result">
+    <div className="flex flex-wrap items-center gap-2">
+      <button className="btn" onClick={() => setReviewExport(true)}>진단 결과 내보내기</button>
+      <span>Trace ID · {result.trace_id}</span>
+      <button className="btn" onClick={() => {
+        void Promise.resolve().then(() => navigator.clipboard.writeText(result.trace_id))
+          .then(() => setTraceCopyError('')).catch(() => setTraceCopyError('Trace ID를 복사하지 못했습니다.'))
+      }}>Trace ID 복사</button>
+    </div>
+    <Feedback error={traceCopyError}/>
       <div className="flex flex-wrap items-center gap-3">
         <span className={result.success ? 'badge done' : 'badge error'}>{result.success ? '성공' : '실패'}</span>
         <strong>{result.http_status ? 'HTTP ' + result.http_status : options.mode === 'mock' ? 'Mock' : '응답 없음'}</strong>
@@ -130,6 +210,8 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
       </>}
       {result.fields.length > 0 && <><h3>응답 필드</h3><p>{result.fields.join(', ')}</p>
         <details><summary>첫 응답 JSON 구조 · 값 마스킹</summary><pre>{JSON.stringify(result.structure, null, 2)}</pre></details></>}
+      {reviewExport && <ExportReview kind={kind} mode={options.mode} apiVersion={options.version}
+        result={result} close={() => setReviewExport(false)}/>}
     </div>}
   </section>
 }
