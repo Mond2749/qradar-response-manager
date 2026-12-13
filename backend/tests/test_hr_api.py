@@ -46,6 +46,32 @@ async def test_hr_jdbc_configuration_does_not_return_credentials_or_connect(api,
     assert cleared.status_code == 200 and cleared.json()["has_password"] is False
 
 
+@pytest.mark.anyio
+async def test_hr_jdbc_settings_persist_without_password(api, application):
+    application.dependency_overrides[local] = lambda: None
+    config = {
+        "name": "Synthetic HR",
+        "database_type": "PostgreSQL",
+        "driver_id": "sample-postgres",
+        "jdbc_url": "jdbc:postgresql://hr-db.example.invalid:5432/hr?sslmode=verify-full",
+        "username": "synthetic-reader",
+        "password": "synthetic-secret",
+        "timeout_seconds": 7,
+        "max_rows": 250,
+        "sql": "SELECT EMP_ID, EMP_NAME, EMAIL FROM VW_EMPLOYEE",
+    }
+    saved = await api.put("hr/settings", json=config)
+    assert saved.status_code == 200 and saved.json()["has_password"] is True
+
+    application.state.hr_connection = ConnectionSettings()
+    restored = await api.get("hr/settings")
+    assert restored.status_code == 200
+    assert restored.json()["name"] == config["name"]
+    assert restored.json()["jdbc_url"] == config["jdbc_url"]
+    assert restored.json()["sql"] == config["sql"]
+    assert restored.json()["has_password"] is False
+
+
 def test_hr_jdbc_requires_an_exact_internal_host_allowlist(monkeypatch):
     settings = ConnectionSettings(
         database_type="PostgreSQL",

@@ -23,13 +23,13 @@
 | QRadar 수동 Offense 수집 | STEP 4 구현 및 합성 HTTP/Mock 검증 완료 | 실제 콘솔의 버전·권한·필드·AQL 및 운영 데이터 격리는 미검증 |
 | 템플릿 CRUD·버전·정책/시스템 매핑, 대상자별 미리보기·XLSX | STEP 5 구현 및 테스트 완료 | 실제 업무 양식·집계 기준은 담당자 자료와 결정 필요 |
 | QRadar API 사전 점검·버전 선택·진단 내보내기 | STEP 6 부분 구현 및 Mock/모의 HTTP 검증 완료 | AQL 실행 전 검토 흐름, 제품/API 호환성 세부 진단은 미완료. 실제 Console 검증 금지 |
-| JDBC Worker·Driver registry·로컬 설정 화면 | STEP 6 부분 구현 및 합성 Driver 검증 완료 | HR 데이터 동기화, 필드 매핑, TrustStore 검증, 설정 영속성 및 관리자 인증 미완료. 기본 연결 비활성화 |
+| JDBC Worker·Driver registry·연결 설정 영속화 | STEP 6 부분 구현 및 합성 Driver 검증 완료 | 비밀번호는 프로세스 메모리에만 유지. HR 데이터 동기화, 필드 매핑, TrustStore 검증 및 관리자 인증 미완료. 기본 연결 비활성화 |
 | 인사정보 전체 동기화 및 소명 대상자 매핑 | 미착수 · STEP 6 | staging·검증·원자적 반영·비활성 후보와 동기화 이력 필요 |
 | WYSIWYG 메일 편집기·동적 수신자 | 미착수 · STEP 6 | 실제 양식과 수신자 결정 기준 필요 |
 | SMTP 승인·발송 이력·중복 방지 | 미착수 · STEP 6 | Mock/Mailpit 검증만 계획. 실제 SMTP 접속 및 발송 금지 |
 | Windows Portable, Docker Offline, Offline Dev | 이전 v0.1.0 패키지 검증 완료 | 패키지에는 STEP 4, 4-1, 5가 포함되지 않음. 추가 기능 완료 후 재생성·해시 검증 |
 
-현재 QRadar 진단은 저장된 Real Console 주소만 대상으로 하며, 지원 버전 선택과 검토 확인형 JSON 내보내기를 제공한다. JDBC는 별도 Worker, 승인 목록과 로컬 설정 화면을 구현하고 합성 Driver로만 검증했다. 실제 QRadar, 인사 DB, SMTP에는 연결하지 않았다. 다음 개발도 Mock 및 격리 테스트만 사용하고, STEP 6 미완료 범위를 구현한 뒤 전체 회귀 검증과 오프라인 beta 패키징을 수행한다. GitHub Push와 기존 태그 변경은 하지 않는다.
+현재 QRadar 진단은 저장된 Real Console 주소만 대상으로 하며, 지원 버전 선택과 검토 확인형 JSON 내보내기를 제공한다. JDBC는 별도 Worker, 승인 목록, DB 영속 연결 설정과 로컬 시험 화면을 구현하고 합성 Driver로만 검증했다. 비밀번호는 프로세스 메모리에만 보관한다. 실제 QRadar, 인사 DB, SMTP에는 연결하지 않았다. 다음 개발도 Mock 및 격리 테스트만 사용하고, STEP 6 미완료 범위를 구현한 뒤 전체 회귀 검증과 오프라인 beta 패키징을 수행한다. GitHub Push와 기존 태그 변경은 하지 않는다.
 
 현재 제공되는 것은 Mock 업무 흐름과 명시적 승인 기반의 Real 수동 수집 구현, 분류·대상자 분리, 소명 진행·날짜 관리 및 자료 미리보기다. Real 경로는 합성 HTTP 응답으로만 검증되었다. 아래의 대상자 격리와 출력 대조 기준은 구현된 미리보기의 회귀 확인에도 적용한다.
 

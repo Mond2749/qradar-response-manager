@@ -100,6 +100,20 @@ class Employee(Base):
     email: Mapped[str]
 
 
+class HRConnectionSettings(Base):
+    __tablename__ = "hr_connection_settings"
+    __table_args__ = (CheckConstraint("id = 1", name="ck_hr_connection_settings_singleton"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(default="", server_default="")
+    database_type: Mapped[str] = mapped_column(default="Other", server_default="Other")
+    driver_id: Mapped[str] = mapped_column(default="", server_default="")
+    jdbc_url: Mapped[str] = mapped_column(default="", server_default="")
+    username: Mapped[str] = mapped_column(default="", server_default="")
+    timeout_seconds: Mapped[int] = mapped_column(default=10, server_default="10")
+    max_rows: Mapped[int] = mapped_column(default=1000, server_default="1000")
+    sql: Mapped[str] = mapped_column(default="", server_default="")
+
+
 PROGRESS_STATES = ("소명 대기", "소명 진행 중", "회신 완료", "검토 중", "소명 완료", "재소명 요청", "소명 제외")
 
 

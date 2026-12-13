@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from ...core.config import Settings
+from ...database import DB
 from ...hr_jdbc import (
     JdbcRequest,
     JdbcWorkerError,
@@ -16,6 +17,7 @@ from ...hr_jdbc import (
     run_jdbc,
 )
 from ... import diagnostics as log
+from ...models import HRConnectionSettings
 from .diagnostic import local
 
 router = APIRouter(prefix="/hr", dependencies=[Depends(local)], tags=["인사정보 JDBC"])
@@ -58,6 +60,23 @@ def public(settings: ConnectionSettings, runtime: Settings) -> dict:
         "max_rows": settings.max_rows,
         "sql": settings.sql,
     }
+
+
+def saved_settings(db, request: Request) -> ConnectionSettings:
+    row = db.get(HRConnectionSettings, 1)
+    if row is None:
+        return request.app.state.hr_connection
+    return ConnectionSettings(
+        name=row.name,
+        database_type=row.database_type,
+        driver_id=row.driver_id,
+        jdbc_url=row.jdbc_url,
+        username=row.username,
+        password=request.app.state.hr_connection.password,
+        timeout_seconds=row.timeout_seconds,
+        max_rows=row.max_rows,
+        sql=row.sql,
+    )
 
 
 def require_enabled(settings: Settings) -> None:
@@ -133,19 +152,32 @@ def approved_driver(request: Request, settings: ConnectionSettings):
 
 
 @router.get("/settings")
-def read_settings(request: Request, response: Response):
+def read_settings(db: DB, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    return public(request.app.state.hr_connection, request.app.state.settings)
+    return public(saved_settings(db, request), request.app.state.settings)
 
 
 @router.put("/settings")
-def update_settings(data: ConnectionSettings, request: Request, response: Response):
+def update_settings(data: ConnectionSettings, db: DB, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     previous = request.app.state.hr_connection
     if data.clear_password:
-        data = data.model_copy(update={"password": SecretStr(""), "clear_password": False})
+        password = SecretStr("")
     elif not data.password.get_secret_value():
-        data = data.model_copy(update={"password": previous.password})
+        password = previous.password
+    else:
+        password = data.password
+    data = data.model_copy(update={"password": password, "clear_password": False})
+
+    row = db.get(HRConnectionSettings, 1)
+    if row is None:
+        row = HRConnectionSettings(id=1)
+        db.add(row)
+    for field in ("name", "database_type", "driver_id", "jdbc_url", "username",
+                  "timeout_seconds", "max_rows", "sql"):
+        setattr(row, field, getattr(data, field))
+    db.flush()
+    db.commit()
     request.app.state.hr_connection = data
     log.event("hr_jdbc", "CONFIG_UPDATED", "INFO", driver_id=data.driver_id,
               database_type=data.database_type)
@@ -167,10 +199,10 @@ def drivers(request: Request):
 
 
 @router.post("/test")
-def test_connection(request: Request, response: Response):
+def test_connection(db: DB, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     require_enabled(request.app.state.settings)
-    settings = request.app.state.hr_connection
+    settings = saved_settings(db, request)
     jdbc_request, driver = approved_driver(request, settings)
     try:
         result = run_jdbc(replace(jdbc_request, sql=""))
@@ -192,10 +224,10 @@ def test_connection(request: Request, response: Response):
 
 
 @router.post("/query-test")
-def query_test(request: Request, response: Response):
+def query_test(db: DB, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     require_enabled(request.app.state.settings)
-    settings = request.app.state.hr_connection
+    settings = saved_settings(db, request)
     jdbc_request, _ = approved_driver(request, settings)
     try:
         result = run_jdbc(jdbc_request)

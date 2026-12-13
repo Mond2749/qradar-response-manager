@@ -56,7 +56,7 @@ export function HrIntegration() {
         max_rows: Number(form.get('max_rows')),
         sql: form.get('sql'),
       })
-      return '설정을 서버 메모리에 적용했습니다. 백엔드 재시작 시 초기화됩니다.'
+      return '연결 설정을 저장했습니다. 비밀번호는 백엔드 메모리에만 유지되고 재시작 시 지워집니다.'
     })
   }
 
@@ -78,7 +78,7 @@ export function HrIntegration() {
       </section>
       <section className="panel connection mt-4">
         <h2><Plug size={18}/>인사 DB 연결 설정</h2>
-        <p>비밀번호는 서버 메모리에만 보관하며 응답이나 로그에 반환하지 않습니다. 이 화면에는 로그인·역할 기반 관리자 권한이 없으므로 로컬 개발 환경에서만 사용하세요.</p>
+        <p>연결 설정은 애플리케이션 DB에 저장하고 비밀번호는 서버 메모리에만 보관하며 응답이나 로그에 반환하지 않습니다. 재시작 후 비밀번호를 다시 입력해야 합니다. 이 화면에는 로그인·역할 기반 관리자 권한이 없으므로 로컬 개발 환경에서만 사용하세요.</p>
         <p>{settings.enabled
           ? '관리자가 QRM_HR_JDBC_ENABLED=1과 QRM_HR_ALLOWED_HOSTS 허용 목록으로 연결 시험을 활성화했습니다.'
           : '연결 시험은 기본 비활성화되어 있습니다. 실제 회사 DB에 연결하지 마세요.'}</p>
