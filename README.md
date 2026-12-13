@@ -12,7 +12,7 @@ IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과
 
 **STEP 5**에서는 메일·요약·Excel 템플릿의 버전 관리와 공통/시스템/정책 매핑, 대상자별 미리보기 및 XLSX 다운로드를 제공한다. 대상자 매핑과 로그 연결을 매번 확인하고 메일 HTML과 Excel 수식 입력을 안전하게 처리한다. 메일 내용은 미리보기만 제공하며 발송하지 않는다.
 
-**STEP 6은 진행 중이다.** QRadar 연결 점검을 저장된 Real Console 주소로 제한하고, 지원 API Version 선택과 검토 확인형 마스킹 진단 내보내기를 추가했다. 인사정보 연동 화면, 승인 Driver registry, 별도 JVM Worker와 합성 JDBC 시험도 마련했으나 HR 데이터 동기화·필드 매핑은 미완료다. 로그인/역할 기반 관리자 권한이 없어 실제 JDBC 시험은 기본 비활성화다. 나머지 QRadar 진단, 메일 편집기, SMTP 승인·발송도 미완료이며 실제 회사 시스템에는 연결하지 않았다. [JDBC 안내](docs/HR_JDBC.md)와 [인수인계 문서](docs/HANDOVER.md)를 참고한다.
+**STEP 6은 진행 중이다.** QRadar 연결 점검을 저장된 Real Console 주소로 제한하고, 지원 API Version 선택과 검토 확인형 마스킹 진단 내보내기를 추가했다. 인사정보 설정 영속화, 승인 Driver registry, 별도 JVM Worker, ID·이름·이메일 필드 매핑, 검토형 staging·명시적 반영과 동기화 이력을 구현하고 합성 JDBC 응답으로 검증했다. 조회 미리보기는 결과 컬럼과 건수만 반환하며 비밀번호는 백엔드 메모리에만 유지한다. 로그인/역할 기반 관리자 권한과 staging 자동 만료 정책이 없어 실제 JDBC 시험은 기본 비활성화이며 실제 회사 DB에 연결하지 않았다. QRadar 진단 보완, 메일 편집기, SMTP 승인·발송도 미완료다. [JDBC 안내](docs/HR_JDBC.md)와 [인수인계 문서](docs/HANDOVER.md)를 참고한다.
 
 Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
 

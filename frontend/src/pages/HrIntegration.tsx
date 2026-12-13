@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Database, Plug, Play } from 'lucide-react'
+import { Database, Plug, Play, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { request } from '../api/client'
 import { useAction, useData } from '../api/useData'
 import { Feedback, Submit, Status } from '../components/Controls'
@@ -17,6 +17,7 @@ type Settings = {
   timeout_seconds: number
   max_rows: number
   sql: string
+  field_mapping: Record<string, string>
 }
 
 type Driver = {
@@ -30,18 +31,56 @@ type Driver = {
   status: string
 }
 
-type QueryResult = { columns: string[]; types: string[]; sample: string[][]; count: number }
+type QueryResult = { columns: string[]; types: string[]; count: number }
+type SyncPreview = {
+  id: number
+  status: string
+  row_count: number
+  staged_count: number
+  invalid_count: number
+  invalid_row_numbers: number[]
+  trace_id: string
+}
+type SyncRun = {
+  id: number
+  status: string
+  driver_id: string
+  row_count: number
+  staged_count: number
+  invalid_count: number
+  trace_id: string
+  failure_reason: string
+  created_at: string
+}
 
 export function HrIntegration() {
   const [queryResult, setQueryResult] = useState<QueryResult>()
+  const [syncPreview, setSyncPreview] = useState<SyncPreview>()
+  const [historyRevision, setHistoryRevision] = useState(0)
   const action = useAction()
   const connectionTest = useAction()
   const queryTest = useAction()
+  const syncAction = useAction()
   const { data: settings, error } = useData<Settings>('/hr/settings', action.revision)
   const { data: drivers, error: driverError } = useData<Driver[]>('/hr/drivers', action.revision)
+  const { data: syncHistory, error: historyError } = useData<SyncRun[]>(
+    '/hr/sync/history', syncAction.revision + historyRevision)
+
+  function runSync(task: () => Promise<string>) {
+    void syncAction.run(async () => {
+      try {
+        return await task()
+      } catch (error) {
+        setHistoryRevision(value => value + 1)
+        throw error
+      }
+    })
+  }
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!settings) return
+    const currentSettings = settings
     const form = new FormData(event.currentTarget)
     void action.run(async () => {
       await request<Settings>('/hr/settings', 'PUT', {
@@ -55,14 +94,19 @@ export function HrIntegration() {
         timeout_seconds: Number(form.get('timeout_seconds')),
         max_rows: Number(form.get('max_rows')),
         sql: form.get('sql'),
+        field_mapping: {
+          user_id: String(form.get('mapping_user_id') ?? currentSettings.field_mapping.user_id ?? ''),
+          user_name: String(form.get('mapping_user_name') ?? currentSettings.field_mapping.user_name ?? ''),
+          email: String(form.get('mapping_email') ?? currentSettings.field_mapping.email ?? ''),
+        },
       })
-      return '연결 설정을 저장했습니다. 비밀번호는 백엔드 메모리에만 유지되고 재시작 시 지워집니다.'
+      return '연결 설정과 필드 매핑을 저장했습니다. 비밀번호는 백엔드 메모리에만 유지되고 재시작 시 지워집니다.'
     })
   }
 
   return <div className="module">
     <PageTitle title="인사정보 연동"/>
-    <Feedback error={error || driverError || action.error} notice={action.notice}/>
+    <Feedback error={error || driverError || historyError || action.error} notice={action.notice}/>
     {!settings ? <p className="description">연동 설정을 불러오는 중…</p> : <>
       <section className="panel connection">
         <h2><Database size={18}/>JDBC Driver registry</h2>
@@ -113,6 +157,20 @@ export function HrIntegration() {
           <label>인사정보 조회 SQL<textarea name="sql" rows={8} maxLength={16000}
             defaultValue={settings.sql} placeholder={'SELECT EMP_ID, EMP_NAME, DEPT_NAME, EMAIL\nFROM VW_EMPLOYEE'}/></label>
           <p>연결 시험은 관리자의 정확한 호스트 허용 목록과 일치해야 합니다. PostgreSQL은 <code>sslmode=verify-full</code>, MySQL은 <code>sslMode=VERIFY_IDENTITY</code>, SQL Server는 <code>encrypt=true;trustServerCertificate=false</code> 등 Driver별 검증 옵션이 필요합니다. 이 URL 검사는 옵션 존재만 확인하며 인증서 검증 실제 동작은 승인된 Driver와 TrustStore로 확인해야 합니다. 조회는 단일 SELECT만 허용하며 DB 권한도 읽기 전용이어야 합니다.</p>
+          {queryResult && <fieldset className="fields">
+            <legend>조회 결과 컬럼 매핑</legend>
+            {([
+              ['user_id', '사용자 ID'],
+              ['user_name', '사용자 이름'],
+              ['email', '이메일'],
+            ] as const).map(([field, label]) => <label key={field}>{label}
+              <select name={`mapping_${field}`} defaultValue={settings.field_mapping[field] || ''}>
+                <option value="">컬럼 선택</option>
+                {queryResult.columns.map(column => <option key={column} value={column}>{column}</option>)}
+              </select>
+            </label>)}
+            <p>행 값은 화면에 표시하지 않습니다. 매핑 누락·중복이나 ID/이름 누락 행은 동기화를 차단합니다.</p>
+          </fieldset>}
           <Submit busy={action.busy} label="설정 적용"/>
         </form>
         <div className="flex flex-wrap gap-2 mt-4">
@@ -125,19 +183,55 @@ export function HrIntegration() {
             onClick={() => queryTest.run(async () => {
               const result = await request<QueryResult>('/hr/query-test', 'POST', {})
               setQueryResult(result)
-              return `조회 시험 완료 · ${result.count}행 · ${result.columns.length}개 컬럼`
+              setSyncPreview(undefined)
+              return `조회 구조 확인 완료 · ${result.count}행 · ${result.columns.length}개 컬럼 · 값은 표시하지 않음`
             })}><Play size={15}/>SQL 시험</button>
         </div>
-        <Feedback error={connectionTest.error || queryTest.error}
-          notice={connectionTest.notice || queryTest.notice}/>
-        {queryResult && <section className="mt-4">
-          <h3>조회 결과 미리보기 · {queryResult.count}행</h3>
-          <Table columns={queryResult.columns}>
-            {queryResult.sample.map((row, i) => <tr key={i}>
-              {row.map((value, j) => <td key={queryResult.columns[j]}>{value}</td>)}
+        <Feedback error={connectionTest.error || queryTest.error || syncAction.error}
+          notice={connectionTest.notice || queryTest.notice || syncAction.notice}/>
+        <div className="flex flex-wrap gap-2 mt-4">
+          <button className="btn" disabled={!settings.enabled || syncAction.busy || !settings.sql || !settings.field_mapping.user_id}
+            onClick={() => runSync(async () => {
+              const result = await request<SyncPreview>('/hr/sync/preview', 'POST', {})
+              setSyncPreview(result)
+              return `검증 완료 · ${result.staged_count}행 대기 · 오류 ${result.invalid_count}행 · Trace ID ${result.trace_id}`
+            })}><RefreshCw size={15}/>동기화 미리보기</button>
+        </div>
+        {syncPreview && <section className="panel mt-4">
+          <h3>대기 자료 검토 · 작업 {syncPreview.id}</h3>
+          <p>조회 {syncPreview.row_count}행 · 유효 {syncPreview.staged_count}행 · 검증 오류 {syncPreview.invalid_count}행</p>
+          {syncPreview.invalid_row_numbers.length > 0 &&
+            <p>오류 행 번호: {syncPreview.invalid_row_numbers.join(', ')}{syncPreview.invalid_count > 50 ? ' 외' : ''}</p>}
+          <p>Trace ID: <code>{syncPreview.trace_id}</code></p>
+          <p>행 데이터는 로컬 staging에 임시 보관되며, 명시적으로 반영하거나 취소하기 전까지 현재 명단과 소명 건은 변경되지 않습니다.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn" disabled={syncAction.busy || syncPreview.invalid_count > 0 || !syncPreview.staged_count}
+              onClick={() => runSync(async () => {
+                const result = await request<{count: number; issues: number}>(
+                  `/hr/sync/${syncPreview.id}/confirm`, 'POST', {})
+                setSyncPreview(undefined)
+                return `동기화 완료 · ${result.count}명 · 매핑 검토 ${result.issues}건`
+              })}><ShieldCheck size={15}/>검토 후 반영</button>
+            <button className="btn" disabled={syncAction.busy}
+              onClick={() => runSync(async () => {
+                await request(`/hr/sync/${syncPreview.id}/cancel`, 'POST', {})
+                setSyncPreview(undefined)
+                return '대기 자료를 취소하고 삭제했습니다.'
+              })}><X size={15}/>취소 및 staging 삭제</button>
+          </div>
+        </section>}
+        <section className="mt-4">
+          <h3>인사정보 동기화 이력</h3>
+          <Table columns={['작업', '상태', 'Driver', '조회', '대기', '오류', 'Trace ID', '실패 사유']}>
+            {syncHistory?.map(run => <tr key={run.id}>
+              <td>{run.id} · {new Date(run.created_at).toLocaleString('ko-KR')}</td>
+              <td><Status value={run.status}/></td><td>{run.driver_id || '-'}</td>
+              <td>{run.row_count}</td><td>{run.staged_count}</td><td>{run.invalid_count}</td>
+              <td><code>{run.trace_id || '-'}</code></td><td>{run.failure_reason || '-'}</td>
             </tr>)}
           </Table>
-        </section>}
+          {!syncHistory?.length && <p>동기화 이력이 없습니다.</p>}
+        </section>
       </section>
     </>}
   </div>

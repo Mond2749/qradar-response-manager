@@ -112,7 +112,41 @@ class HRConnectionSettings(Base):
     timeout_seconds: Mapped[int] = mapped_column(default=10, server_default="10")
     max_rows: Mapped[int] = mapped_column(default=1000, server_default="1000")
     sql: Mapped[str] = mapped_column(default="", server_default="")
+    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
 
+
+class HRSyncRun(Base):
+    __tablename__ = "hr_sync_run"
+    __table_args__ = (
+        CheckConstraint("status IN ('staged', 'completed', 'cancelled', 'failed')",
+                        name="ck_hr_sync_run_status"),
+        CheckConstraint("row_count >= 0 AND staged_count >= 0 AND invalid_count >= 0",
+                        name="ck_hr_sync_run_counts"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    status: Mapped[str]
+    driver_id: Mapped[str]
+    query_sha256: Mapped[str]
+    field_mapping: Mapped[dict] = mapped_column(JSON)
+    row_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    staged_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    invalid_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    invalid_row_numbers: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    trace_id: Mapped[str] = mapped_column(default="", server_default="")
+    failure_reason: Mapped[str] = mapped_column(default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HRStagedEmployee(Base):
+    __tablename__ = "hr_staged_employee"
+    __table_args__ = (UniqueConstraint("run_id", "row_number", name="uq_hr_staged_employee_row"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("hr_sync_run.id", ondelete="CASCADE"), index=True)
+    row_number: Mapped[int]
+    user_id: Mapped[str]
+    user_name: Mapped[str]
+    email: Mapped[str]
 
 PROGRESS_STATES = ("소명 대기", "소명 진행 중", "회신 완료", "검토 중", "소명 완료", "재소명 요청", "소명 제외")
 

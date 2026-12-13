@@ -1,7 +1,9 @@
 const baseUrl = '/api/v1'
 
 export async function request<T = unknown>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
-  const timeout = AbortSignal.timeout(path === '/health' ? 5000 : path.startsWith('/integration/') ? 220000 : 30000)
+  const timeout = AbortSignal.timeout(path === '/health' ? 5000
+    : path.startsWith('/integration/') ? 220000
+      : path.startsWith('/hr/') ? 130000 : 30000)
   const multipart = data instanceof FormData
   const response = await fetch(baseUrl + path, {
     method,
@@ -15,7 +17,9 @@ export async function request<T = unknown>(path: string, method = 'GET', data?: 
   })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    throw new Error(error?.detail || `API 요청 실패 (${response.status})`)
+    const detail = error?.detail || `API 요청 실패 (${response.status})`
+    const traceId = response.headers.get('X-Request-ID')
+    throw new Error(traceId ? `${detail} · Trace ID ${traceId}` : detail)
   }
   return response.json()
 }

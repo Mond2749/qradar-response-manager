@@ -5,10 +5,10 @@
 작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4, STEP 4-1, STEP 5는 구현·검증됐으며 STEP 5 변경은 `f778955`에서 커밋했다. STEP 6 QRadar 진단은 일부 진행 중이다.
 
 - STEP 6 체크포인트: `92731b5`는 QRadar 사전 점검을 저장된 Console 주소로 제한하고, `9d5119a`는 지원 API Version 선택을 추가했으며, `d4acd8a`는 검토 확인형 진단 JSON 내보내기와 Trace ID를 추가했다.
-- 검증: HR 설정 영속화 변경 후 Backend 전체 Pytest **88 passed, 10 skipped**(검증 환경에 JDK가 없어 Worker 실행이 필요한 항목은 skip; HR API 5개 별도 통과). 이 변경 전 임시 Temurin JDK로 합성 JDBC Worker 16개를 포함해 Backend **97 passed**를 확인했다. QRadar 통합 테스트 **26 passed**. 브라우저 **6 passed**, TypeScript 검사와 Production Build 통과. STEP 6 전체 개발의 최종 검증은 아직 아니다.
-- JDBC: 별도 JVM Worker, SHA-256 기반 승인 Driver registry, DB에 저장되는 비밀정보 제외 연결 설정, 로컬 SQL 시험 화면을 구현했다. 비밀번호는 백엔드 메모리에서만 유지하며 재시작 시 사라진다. 설정 응답은 브라우저 캐시를 금지하고 메모리 비밀번호를 지우는 동작을 제공한다. 일반 PATH에 Java를 설치하지 않았고 실제 JDBC Driver나 회사 인사 DB에는 연결하지 않았다.
+- 검증: HR staging 변경 후 Backend 전체 Pytest **89 passed, 10 skipped**(검증 환경에 JDK가 없어 Worker 실행이 필요한 항목은 skip; HR API 6개 통과). HR 설정 영속화 변경 시점에는 **88 passed, 10 skipped**였으며, staging API는 합성 JDBC 응답으로 별도 검증했다. 앞선 임시 Temurin JDK 검증에서 합성 JDBC Worker 16개를 포함해 Backend **97 passed**를 확인했다. QRadar 통합 테스트 **26 passed**. Alembic 단일 HEAD와 오프라인 SQL 생성, Python compileall 통과. 브라우저 **6 passed**, TypeScript 검사와 Production Build 통과. STEP 6 전체 개발의 최종 검증은 아직 아니다.
+- JDBC: 별도 JVM Worker, SHA-256 기반 승인 Driver registry, DB에 저장되는 비밀정보 제외 연결 설정, 필드 매핑, 검토용 staging·원자 반영·이력을 구현했다. 비밀번호는 백엔드 메모리에서만 유지하며 재시작 시 사라진다. SQL 조회 미리보기는 결과 컬럼과 건수만 반환한다. 일반 PATH에 Java를 설치하지 않았고 실제 JDBC Driver나 회사 인사 DB에는 연결하지 않았다.
 - 외부 연결: 실제 QRadar, 인사 DB, SMTP Relay, Mailpit에는 연결하지 않았고 실제 메일도 발송하지 않았다. 운영 PostgreSQL과 기존 오프라인 패키지도 변경하지 않았다.
-- 남은 STEP 6: QRadar API/AQL 호환성 진단 보완, HR 데이터 staging·검증·동기화 이력 및 필드 매핑, Driver별 TrustStore 검증, 사용자 인증·관리자 권한, 메일 편집기·수신자 설정, SMTP 승인·발송 이력·중복 방지, 전체 회귀 검증 및 beta 패키징.
+- 남은 STEP 6: QRadar API/AQL 호환성 진단 보완, staging 자동 만료·보관 정책, 비활성 HR 후보 처리 기준, Driver별 TrustStore 검증, 사용자 인증·관리자 권한, 메일 편집기·수신자 설정, SMTP 승인·발송 이력·중복 방지, 전체 회귀 검증 및 beta 패키징.
 - Git: 기존 태그와 이력은 유지했다. Push하지 않았다. 미추적 `backend/.pytest-final-step5/`는 사용자 데이터로 보존 중이다.
 
 ## 수집 방법과 로그 위치
@@ -26,7 +26,7 @@
 ## 다음 작업 및 미검증 사항
 
 1. QRadar API 응답 구조 및 제품/API Version 호환성 진단을 보완한다. AQL 검색은 실행 전 정확한 쿼리·대상·기간·건수 미리보기와 명시적 확인이 필요하다. 승인된 현장 시험 전까지 실제 콘솔 호환성은 미검증이다.
-2. 인사정보 필드 매핑과 전체 동기화의 staging·검증·원자적 반영·이력을 구현한다. 실제 회사 인사 DB를 사용하지 않는다.
+2. staging 자동 만료·보관 정책과 HR 퇴사·비활성 후보 처리 기준을 확정한다. 실제 회사 인사 DB를 사용하지 않는다.
 3. Driver별 TrustStore 검증과 사용자 인증·관리자 권한을 구현한다. 운영 권한이 확정되기 전까지 기본 연결 비활성화와 내부 호스트 허용 목록을 유지한다.
 4. 템플릿 편집기 및 동적 수신자, Mock/Mailpit SMTP, 승인·중복 방지·발송 이력을 순서대로 구현한다. 실제 발송은 별도 승인 전까지 비활성화한다.
 5. 전체 회귀 검증, 문서·오프라인 beta 패키지를 최신 소스 기준으로 갱신한다. 기존 v0.1.0 산출물과 태그는 보존하고 GitHub Push는 별도 승인 전까지 하지 않는다.
