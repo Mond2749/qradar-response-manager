@@ -1,0 +1,263 @@
+import { useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
+import { request } from '../api/client'
+import type { Service, Policy, Source, Rule } from '../api/types'
+import { useAction, useData } from '../api/useData'
+import { Dialog, Feedback, Status, Submit } from '../components/Controls'
+import { PageTitle } from '../components/Layout'
+import { Table } from '../components/Table'
+
+const period = "START '{{start_time}}' STOP '{{end_time}}'"
+const events = "SELECT * FROM events WHERE INOFFENSE({{offense_id}}) " + period
+const userQuery = `SELECT * FROM events WHERE logsourceid IN ({{logsource_ids}}) AND "user_id" = '{{user_id}}' ` + period
+
+function PolicyFields({ policy, services }: { policy?: Policy; services: Service[] }) {
+  const [system, setSystem] = useState(policy?.service_id)
+  const [mode, setMode] = useState(policy?.identity_mode ?? 'events')
+  const [query, setQuery] = useState(policy?.aql || events)
+  const [fields, setFields] = useState(policy?.fields.join(', ') ?? 'marker, action')
+  const sources = useData<Source[]>('/log-sources')
+  const rules = useData<Rule[]>('/rules')
+  return <>
+    <label>시스템<select name="service_id" required value={system ?? ''} onChange={e => setSystem(Number(e.target.value))}>
+      <option value="">시스템 선택</option>
+      {services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+    </select></label>
+    <label>심각도<select name="severity" defaultValue={policy?.severity ?? '중간'}>
+      {['낮음', '중간', '높음', '긴급'].map(level => <option key={level}>{level}</option>)}
+    </select></label>
+    <label className="span-all">소명내역<input name="explanation" defaultValue={policy?.explanation}/></label>
+    <label>설명<input name="description" defaultValue={policy?.description} /></label>
+    <label className="span-all">자동 매핑 키워드 · 쉼표로 구분
+      <input name="keywords" defaultValue={policy?.keywords.join(', ')} placeholder="룰 이름에 포함된 단어 중 하나와 일치" />
+    </label>
+    <Feedback error={sources.error || rules.error}/>
+    <input type="hidden" name="loaded" value={sources.data && rules.data ? 'yes' : 'no'}/>
+    <label>연결 로그소스 · 복수 선택
+      {sources.data && <select multiple name="source_ids" key={system} defaultValue={policy?.source_ids.map(String)}>
+        {sources.data.filter(s => s.service_id === system).map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
+      </select>}
+    </label>
+    <label>직접 연결 룰 · 복수 선택
+      {rules.data && <select multiple name="rule_ids" defaultValue={policy?.rule_ids.map(String)}>
+        {rules.data.map(r => <option key={r.id} value={r.id} disabled={r.candidates.some(c => c.source === 'manual' && c.policy_id !== policy?.id)}>{r.id} · {r.name}</option>)}
+      </select>}
+    </label>
+    <small className="span-all">Ctrl 키로 여러 항목을 선택하세요. 자동 매핑 룰　{rules.data?.filter(r => r.candidates.some(c => c.source === 'keyword' && c.policy_id === policy?.id)).map(r => r.name).join(', ') || '없음'}</small>
+    <label>대상자 추출 방식<select name="identity_mode" value={mode} onChange={e => setMode(e.target.value)}>
+      <option value="events">관련 이벤트</option><option value="field">Offense 필드</option><option value="custom">사용자 정의 AQL</option>
+    </select></label>
+    <label>Offense 식별 필드<input name="offense_field" defaultValue={policy?.offense_field ?? 'offense_source'}/></label>
+    <label className="span-all">대상자 추출 AQL · 사용자 정의 방식에 적용
+      <textarea name="identity_aql" rows={2} defaultValue={policy?.identity_aql || events}/></label>
+    <label>사용자 ID 필드<input required name="user_id_field" defaultValue={policy?.user_id_field ?? 'user_id'} /></label>
+    <label>사용자 이름 필드<input required name="user_name_field" defaultValue={policy?.user_name_field ?? 'user_name'} /></label>
+    <details className="span-all query-test">
+      <summary>QRadar 반환 필드 매핑</summary>
+      <div className="fields">
+        {Object.entries({event_time:'로그 발생 시간', logsource_id:'로그소스 식별', source_ip:'출발지 IP', raw_log:'원본 로그'}).map(([key, label]) =>
+          <label key={key}>{label}<input name={'map_' + key} defaultValue={policy?.field_mapping[key] ?? ''} placeholder={key === 'logsource_id' ? '기본 logsourceid' : '반환 열 이름'}/></label>)}
+      </div>
+      <label>사용자 정의 매핑 · 표준명과 반환 열의 JSON 객체
+        <textarea name="custom_mapping" defaultValue={JSON.stringify(Object.fromEntries(Object.entries(policy?.field_mapping ?? {})
+          .filter(([key]) => !['event_time', 'logsource_id', 'source_ip', 'raw_log'].includes(key))))}/>
+      </label>
+    </details>
+    <label>원본 조회 방식<select name="query_mode" defaultValue={policy?.query_mode} onChange={e => {
+      if (e.target.value !== 'custom' && [events, userQuery].includes(query)) setQuery(e.target.value === 'user' ? userQuery : events)
+    }}><option value="offense">Offense ID</option><option value="user">User ID</option><option value="custom">사용자 정의 AQL</option></select></label>
+    <label>조회 기간 (분)<input name="minutes" type="number" required min="1" max="10080" defaultValue={policy?.minutes ?? 60}/></label>
+    <label>최대 결과 (건)<input name="max_rows" type="number" required min="1" max="10000" defaultValue={policy?.max_rows ?? 500}/></label>
+    <label>타임아웃 (초)<input name="timeout" type="number" required min="1" max="120" defaultValue={policy?.timeout ?? 15}/></label>
+    <label className="span-all">원본 로그 추출 AQL
+      <textarea required name="aql" rows={4} value={query} onChange={e => setQuery(e.target.value)}/></label>
+    <QueryTest policy={policy} fields={fields} setFields={setFields}/>
+    <label className="span-all">추출 필드 · 쉼표로 구분
+      <input name="fields" value={fields} onChange={e => setFields(e.target.value)} /></label>
+    <label className="span-all">집계 조건 · JSON 객체 (설정만 저장)
+      <input name="aggregation" defaultValue={JSON.stringify(policy?.aggregation ?? {})} /></label>
+    <label>메일 템플릿 참조<input name="mail_template" defaultValue={policy?.mail_template ?? ''} placeholder="미지정" /></label>
+    <label>요약 템플릿 참조<input name="summary_template" defaultValue={policy?.summary_template ?? ''} /></label>
+    <label>Excel 템플릿 참조<input name="excel_template" defaultValue={policy?.excel_template ?? ''} placeholder="미지정" /></label>
+  </>
+}
+
+function policyValues(form: FormData) {
+  const read = (key: string) => String(form.get(key) ?? '').trim()
+  const list = (key: string) => read(key).split(',').map(v => v.trim()).filter(Boolean)
+  if (form.get('loaded') !== 'yes') throw Error('룰과 로그소스를 불러온 뒤 다시 시도하세요.')
+  if (!form.has('service_id') || !form.get('service_id')) throw Error('시스템을 선택하세요.')
+  let aggregation, field_mapping
+  try {
+    field_mapping = JSON.parse(read('custom_mapping') || '{}')
+    if (!field_mapping || typeof field_mapping !== 'object' || Array.isArray(field_mapping)) throw Error()
+    for (const key of ['event_time', 'logsource_id', 'source_ip', 'raw_log']) {
+      if (read('map_' + key)) field_mapping[key] = read('map_' + key)
+    }
+    aggregation = JSON.parse(read('aggregation') || '{}')
+  } catch {
+    throw new Error('사용자 정의 매핑과 집계 조건에 올바른 JSON 객체를 입력하세요.')
+  }
+  return {
+    service_id: Number(read('service_id')), severity: read('severity'), description: read('description'),
+    source_ids: form.getAll('source_ids').map(Number), rule_ids: form.getAll('rule_ids').map(Number),
+    identity_mode: read('identity_mode'), offense_field: read('offense_field'), identity_aql: read('identity_aql'),
+    query_mode: read('query_mode'), explanation: read('explanation'), summary_template: read('summary_template') || null,
+    minutes: Number(read('minutes')), timeout: Number(read('timeout')), max_rows: Number(read('max_rows')),
+    keywords: list('keywords'), fields: list('fields'), field_mapping, aggregation, aql: read('aql'),
+    user_id_field: read('user_id_field'), user_name_field: read('user_name_field'),
+    mail_template: read('mail_template') || null, excel_template: read('excel_template') || null,
+  }
+}
+
+export function Catalog({ title, path }: { title: string; path: string }) {
+  const mode = path === '/services' ? '시스템' : '정책'
+  const extraction = path === '/extraction'
+  const endpoint = mode === '시스템' ? '/services' : '/policies'
+  const [editing, edit] = useState<Service | Policy | 'new' | null>(null)
+  const [service, setService] = useState('')
+  const action = useAction()
+  const services = useData<Service[]>('/services', action.revision)
+  const policies = useData<Policy[]>('/policies', action.revision)
+  const names = new Map(services.data?.map(s => [s.id, s.name]))
+  const current = editing && editing !== 'new' ? editing : undefined
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    void action.run(async () => {
+      const body = {
+        name: form.get('name'), active: form.has('active'),
+        ...(mode === '정책' ? policyValues(form) : { description: form.get('description') }),
+      }
+      await request(current ? endpoint + '/' + current.id : endpoint, current ? 'PUT' : 'POST', body)
+      edit(null)
+      return '저장했습니다.'
+    })
+  }
+
+  function controls(row: Service | Policy) {
+    const { id, ...data } = row
+    return <div className="flex gap-2">
+      <button className="btn" onClick={() => { action.clear(); edit(row) }}>수정</button>
+      {!extraction && <>
+        <button className="btn" onClick={() => action.run(async () => {
+          const body = mode === '시스템' ? { name: row.name } : data
+          await request(endpoint + '/' + id, 'PUT', { ...body, active: !row.active })
+          return '활성 상태를 변경했습니다.'
+        })}>{row.active ? '비활성화' : '활성화'}</button>
+        <button className="btn danger" onClick={() => {
+          if (confirm(`‘${row.name}’ 항목을 삭제하시겠습니까?`)) void action.run(async () => {
+            await request(endpoint + '/' + id, 'DELETE')
+            return '삭제했습니다.'
+          })
+        }}>삭제</button>
+      </>}
+    </div>
+  }
+
+  return <div className="module">
+    <PageTitle title={title}>
+      {!extraction && <button className="btn primary" onClick={() => { action.clear(); edit('new') }}>
+        <Plus size={16}/>{mode} 추가</button>}
+    </PageTitle>
+    <Feedback error={services.error || policies.error || (!editing ? action.error : '')} notice={action.notice} />
+    <section className="panel">
+      {mode === '시스템' ?
+        <Table columns={['ID', '시스템명', '연결 로그소스', '등록 정책', '매핑 룰', '등록 / 수정일', '상태', '관리']}>
+          {services.data?.map(row => <tr key={row.id}><td>{row.id}</td><td><strong>{row.name}</strong><div>{row.description}</div></td>
+            <td><details><summary>{row.sources.length}개</summary>{row.sources.map(name => <div key={name}>{name}</div>)}</details></td>
+            <td><details><summary>{row.policies}개</summary>{row.policy_names.map(name => <div key={name}>{name}</div>)}</details></td><td>{row.rules}개</td>
+            <td>{row.created_at.slice(0, 10)} / {row.updated_at.slice(0, 10)}</td>
+            <td><Status value={row.active ? '활성' : '비활성'} /></td><td>{controls(row)}</td></tr>)}
+        </Table> :
+        <>
+          <div className="toolbar">
+            <select aria-label="시스템 필터" value={service} onChange={e => setService(e.target.value)}>
+              <option value="">전체 시스템</option>
+              {services.data?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </div>
+          <Table columns={['시스템', '탐지 정책', ...(extraction ? ['사용자 식별 필드', '추출 필드'] : ['심각도', '키워드']), '상태', '관리']}>
+            {policies.data?.filter(p => !service || String(p.service_id) === service).map(p =>
+              <tr key={p.id}><td>{names.get(p.service_id)}</td><td><strong>#{p.id} {p.name}</strong><div>{p.explanation}</div></td>
+                {extraction ? <><td>{p.user_id_field} / {p.user_name_field}</td><td>{p.fields.join(', ')}</td></>
+                  : <><td>{p.severity}</td><td>{p.keywords.join(', ') || '—'}</td></>}
+                <td><Status value={p.active ? '활성' : '비활성'} /></td><td>{controls(p)}</td>
+              </tr>)}
+          </Table>
+        </>}
+    </section>
+    {editing && <Dialog title={mode + (current ? ' 수정' : ' 추가')} close={() => { edit(null); action.clear() }}>
+      <form onSubmit={save}>
+        <div className="fields">
+          <label>{mode}명<input required maxLength={150} name="name" defaultValue={current?.name}/></label>
+          <label className="check"><input type="checkbox" name="active" defaultChecked={current?.active ?? true}/>활성화</label>
+          {mode === '시스템' && <label className="span-all">시스템 설명<input name="description" defaultValue={current?.description}/></label>}
+          {mode === '정책' && <PolicyFields policy={current as Policy | undefined} services={services.data ?? []} />}
+        </div>
+        <Feedback error={action.error} />
+        <Submit busy={action.busy} />
+      </form>
+    </Dialog>}
+  </div>
+}
+
+interface Result {
+  status: string
+  error?: string
+  query: string
+  rows: Record<string, string>[]
+  elapsed_ms: number
+}
+
+function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: string; setFields: (s: string) => void }) {
+  const [result, show] = useState<Result>()
+  const action = useAction()
+  function test(form: HTMLFormElement, operation: string) {
+    const data = new FormData(form)
+    const date = (name: string) => data.get(name) ? new Date(String(data.get(name))).toISOString() : null
+    show(undefined)
+    void action.run(async () => {
+      const result = await request<Result>('/aql/' + operation, 'POST', {
+        policy: { ...policyValues(data), name: data.get('name') || '시연 정책', active: data.has('active') },
+        policy_id: policy?.id, stage: data.get('stage'), offense_id: Number(data.get('test_id')),
+        user_id: data.get('test_user'), start: date('start'), end: date('end'),
+      })
+      if (result.error) throw Error(result.error)
+      show(result)
+      return ''
+    })
+  }
+  const columns = Object.keys(result?.rows[0] ?? {})
+  const selected = fields.split(',').map(s => s.trim()).filter(Boolean)
+  return <details className="span-all query-test">
+    <summary>AQL 변수 안내 · 미리보기 및 Mock 테스트</summary>
+    <p>{'{{offense_id}} 탐지 ID · {{user_id}} 대상자 · {{source_ip}} 출발지 IP · {{logsource_id}} 단일 소스 · {{logsource_ids}} 복수 소스 · {{start_time}} 시작 · {{end_time}} 종료'}</p>
+    <div className="fields">
+      <label>테스트 Offense ID<input name="test_id" type="number" defaultValue="7001"/></label>
+      <label>테스트 User ID<input name="test_user" defaultValue="demo-a"/></label>
+      <label>조회 시작 (현지 시간)<input name="start" type="datetime-local"/></label>
+      <label>조회 종료 (현지 시간)<input name="end" type="datetime-local"/></label>
+      <label>테스트 대상<select name="stage"><option value="logs">원본 로그</option><option value="identity">대상자 추출 AQL</option></select></label>
+      <small>시간을 비우면 탐지 시각과 정책 기간을 사용합니다. 치환 결과는 UTC입니다.</small>
+    </div>
+    <div className="flex gap-2">
+      <button type="button" className="btn" disabled={action.busy} onClick={e => test(e.currentTarget.form!, 'preview')}>변수 미리보기</button>
+      <button type="button" className="btn primary" disabled={action.busy} onClick={e => test(e.currentTarget.form!, 'test')}>Mock 실행</button>
+    </div>
+    <Feedback error={action.error} notice={action.busy ? 'Ariel 검색 진행 중…' : undefined}/>
+    {result && <>
+      <pre>{result.query}</pre>
+      <strong>{result.status} · {result.rows.length}건 · {result.elapsed_ms}ms</strong>
+      <div className="flex flex-wrap gap-3">
+        {columns.map(key => <label key={key} className="check">
+          <input type="checkbox" checked={selected.includes(key)} onChange={e =>
+            setFields((e.target.checked ? [...selected, key] : selected.filter(k => k !== key)).join(', '))}/>{key}
+        </label>)}
+      </div>
+      {columns.length > 0 && <Table columns={columns}>{result.rows.map((r, i) =>
+        <tr key={i}>{columns.map(c => <td key={c}>{r[c]}</td>)}</tr>)}</Table>}
+    </>}
+  </details>
+}

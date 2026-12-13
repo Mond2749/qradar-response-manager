@@ -1,0 +1,206 @@
+import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { Settings2, Plug, Play, ShieldCheck } from 'lucide-react'
+import { request } from '../api/client'
+import type { Policy } from '../api/types'
+import { useAction, useData } from '../api/useData'
+import { Feedback, Submit } from '../components/Controls'
+import { Table } from '../components/Table'
+
+const tasks = { auth: '인증 · 버전', offenses: 'Offense', sources: '로그소스', rules: '룰', ariel: 'Ariel 검색' }
+type Kind = keyof typeof tasks
+type Options = {
+  mode: 'real' | 'mock'
+  base_url: string
+  version: string
+  has_token: boolean
+  has_ca: boolean
+  verify_ssl: boolean
+  auto_collect: boolean
+  connect_timeout: number
+  search_timeout: number
+  max_rows: number
+  max_minutes: number
+  interval_minutes: number
+}
+type Report = {
+  path: string
+  success: boolean
+  http_status: number | null
+  count: number
+  fields: string[]
+  structure?: object
+  elapsed_ms: number
+  error?: string
+  versions?: string[]
+  normalized?: object[]
+  subjects?: number
+  mapping?: { field: string; column: string; present: number }[]
+  items?: { id: number; name: string; local_name: string | null; state: string; mapped: boolean }[]
+  calls: { method: string; path: string; status: number }[]
+}
+
+function Diagnostics({ options }: { options: Options }) {
+  const [kind, choose] = useState<Kind>('auth')
+  const [result, show] = useState<Report>()
+  const [offset, page] = useState(0)
+  const [ids, select] = useState<number[]>([])
+  const policies = useData<Policy[]>('/policies')
+  const action = useAction()
+  const catalog = kind === 'rules' || kind === 'sources'
+  function run(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    const data = new FormData(e.currentTarget)
+    void action.run(async () => {
+      show(undefined)
+      select([])
+      const start = Number(data.get('offset')) || 0
+      page(start)
+      const report = await request<Report>('/integration/probe', 'POST', {
+        mode: options.mode, kind, offset: start, offense_id: Number(data.get('offense_id')) || null,
+        policy_id: Number(data.get('policy_id')) || null,
+        user_id: data.get('user_id') || null, source_ip: data.get('source_ip') || null,
+      })
+      show(report)
+      return ''
+    })
+  }
+  return <section className="panel connection">
+    <h2><Plug size={18}/>API 테스트</h2>
+    <div className="flex flex-wrap gap-2">{(Object.keys(tasks) as Kind[]).map(task =>
+      <button disabled={action.busy} key={task} className={kind === task ? 'btn primary' : 'btn'}
+        aria-pressed={kind === task} onClick={() => { choose(task); show(undefined); select([]); action.clear() }}>
+        {tasks[task]}</button>)}</div>
+    <form key={kind} onSubmit={run}>
+      {kind === 'auth' && <p>버전 헤더 없이 지원 목록을 조회합니다. 버전을 입력한 뒤 각 API의 권한을 별도로 확인하세요.</p>}
+      {catalog && <label>조회 시작 위치 · 0부터 {options.max_rows}개씩
+        <input name="offset" type="number" min={0} max={1000000} defaultValue={0}/></label>}
+      {(kind === 'offenses' || kind === 'ariel') && <label>Offense ID
+        <input name="offense_id" type="number" min={1} max={2147483647} required={kind === 'ariel'}
+          placeholder="비워 두면 최근 최대 5건"/></label>}
+      {kind === 'ariel' && <>
+        <label>등록된 정책<select name="policy_id" required defaultValue="">
+          <option value="">정책 선택</option>{policies.data?.filter(p => p.active).map(p =>
+            <option value={p.id} key={p.id}>#{p.id} · {p.name} ({p.minutes}분)</option>)}
+        </select></label>
+        <div className="fields">
+          <label>User ID<input name="user_id" autoComplete="off" placeholder="사용자 기반 정책만 입력"/></label>
+          <label>출발지 IP<input name="source_ip" autoComplete="off" placeholder="선택 입력"/></label>
+        </div>
+        <p>Offense의 룰과 로그소스를 연결한 정책만 실행합니다. 테스트 후 임시 검색을 정리합니다. <Link to="/policies" className="text-link">반환 필드 설정</Link></p>
+      </>}
+      <button className="btn" disabled={action.busy}><Play size={15}/>{action.busy ? '요청 처리 중…' : (options.mode === 'mock' ? 'Mock 테스트 실행' : 'Real 테스트 실행')}</button>
+    </form>
+    <Feedback error={action.error || result?.error || policies.error} notice={action.notice}/>
+    {result && <div className="probe-result">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className={result.success ? 'badge done' : 'badge error'}>{result.success ? '성공' : '실패'}</span>
+        <strong>{result.http_status ? 'HTTP ' + result.http_status : options.mode === 'mock' ? 'Mock' : '응답 없음'}</strong>
+        <span>{result.elapsed_ms} ms</span><span>{result.count}건</span>
+      </div>
+      <pre>{result.path}</pre>
+      {result.calls.length > 1 && <details><summary>호출 내역</summary>
+        {result.calls.map((c,i) => <pre key={i}>{c.status}　{c.method} {c.path}</pre>)}</details>}
+      {result.versions && <p>지원 버전　{result.versions.join(', ')}</p>}
+      {result.normalized && <><h3>내부 정규화 미리보기</h3><pre>{JSON.stringify(result.normalized, null, 2)}</pre></>}
+      {result.mapping && <>
+        <h3>필드 매핑 · {result.subjects === undefined ? '식별 검증 실패' : '대상자 ' + result.subjects + '명'}</h3>
+        <Table columns={['표준 필드', '응답 필드', '값이 있는 행']}>
+          {result.mapping.map(m => <tr key={m.field}><td>{m.field}</td><td>{m.column}</td><td>{m.present}</td></tr>)}
+        </Table>
+      </>}
+      {result.items && <>
+        <Table columns={['선택', 'ID', 'QRadar 이름', '기존 이름', '상태', '매핑']}>
+          {result.items.map(r => <tr key={r.id}>
+            <td><input type="checkbox" aria-label={r.name} checked={ids.includes(r.id)} disabled={r.state !== '신규'}
+              onChange={e => select(e.target.checked ? [...ids,r.id] : ids.filter(i => i !== r.id))}/></td>
+            <td>{r.id}</td><td>{r.name}</td><td>{r.local_name ?? '—'}</td><td>{r.state}</td><td>{r.mapped ? '연결' : '미매핑'}</td>
+          </tr>)}
+        </Table>
+        <p>선택한 신규 ID와 이름만 로컬에 등록합니다. 기존 항목은 유지합니다.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn" disabled={!ids.length || action.busy} onClick={() => action.run(async () => {
+            const r = await request<{added:number}>('/integration/register','POST',{ mode:options.mode, kind, offset, ids })
+            show(undefined); select([])
+            return `${r.added}개 등록 완료`
+          })}>선택 등록 ({ids.length})</button>
+          <Link className="text-link" to={kind === 'rules' ? '/rules' : '/sources'}>{kind === 'rules' ? '정책 매핑' : '시스템 매핑'}</Link>
+        </div>
+      </>}
+      {result.fields.length > 0 && <><h3>응답 필드</h3><p>{result.fields.join(', ')}</p>
+        <details><summary>첫 응답 JSON 구조 · 값 마스킹</summary><pre>{JSON.stringify(result.structure, null, 2)}</pre></details></>}
+    </div>}
+  </section>
+}
+
+function Console({ initial }: {initial: Options}) {
+  const [options, setOptions] = useState(initial)
+  const [dirty, change] = useState(false)
+  const action = useAction()
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const value = (key: string) => String(form.get(key) ?? '').trim()
+    void action.run(async () => {
+      const data = {
+        mode:value('mode'), base_url:value('base_url'), version:value('version'),
+        token: form.has('clear_token') ? '' : value('token') || undefined,
+        ca_pem: form.has('clear_ca') ? '' : value('ca_pem') || undefined,
+        verify_ssl:form.has('verify_ssl'), auto_collect:form.has('auto_collect'),
+        connect_timeout:Number(value('connect_timeout')), search_timeout:Number(value('search_timeout')),
+        max_rows:Number(value('max_rows')), max_minutes:Number(value('max_minutes')),
+        interval_minutes:Number(value('interval_minutes')),
+      }
+      setOptions(await request<Options>('/integration/settings','PUT',data))
+      change(false)
+      return '서버 메모리에 적용했습니다. 재시작하면 환경변수 설정으로 돌아갑니다.'
+    })
+  }
+  return <div className="module">
+    <div className="page-heading flex items-center gap-3">
+      <h1>API 연동 설정</h1><span className={options.mode === 'mock' ? 'mock' : 'badge waiting'}>
+        {options.mode === 'mock' ? 'Mock · 가상 응답' : 'Real · 수동 시험'}</span>
+    </div>
+    <div className="connection-grid">
+      <section className="panel connection">
+        <h2><Settings2 size={18}/>QRadar 연결</h2>
+        <form onSubmit={save} key={action.revision} autoComplete="off" onChange={() => change(true)}>
+          <div className="fields">
+            <label>연동 모드<select name="mode" defaultValue={options.mode}>
+              <option value="mock">Mock</option><option value="real">Real</option></select></label>
+            <label>API Version<input name="version" defaultValue={options.version} placeholder="버전 확인 후 입력"/></label>
+          </div>
+          <label>Console Base URL<input name="base_url" defaultValue={options.base_url} placeholder="https://console.example.invalid"/></label>
+          <label>SEC API Token<input name="token" type="password" autoComplete="new-password" placeholder={options.has_token ? '등록됨 · 같은 주소에서는 유지' : '환경변수 또는 임시 입력'}/></label>
+          {options.has_token && <label className="check"><input type="checkbox" name="clear_token"/>저장된 토큰 지우기</label>}
+          <label className="check"><input type="checkbox" name="verify_ssl" defaultChecked={options.verify_ssl}/>SSL 인증서 검증 (권장)</label>
+          <details><summary>사용자 정의 CA 인증서 {options.has_ca && '· 등록됨'}</summary>
+            <label>PEM 인증서<textarea name="ca_pem" rows={4} placeholder="인증서 공개 부분만 입력하세요."/></label>
+            {options.has_ca && <label className="check"><input type="checkbox" name="clear_ca"/>사용자 CA 지우기</label>}
+          </details>
+          <div className="fields">
+            <label>연결 제한 (초)<input type="number" name="connect_timeout" min={1} max={30} required defaultValue={options.connect_timeout}/></label>
+            <label>검색 제한 (초)<input type="number" name="search_timeout" min={1} max={120} required defaultValue={options.search_timeout}/></label>
+            <label>최대 결과 (건)<input type="number" name="max_rows" min={1} max={100} required defaultValue={options.max_rows}/></label>
+            <label>최대 조회 기간 (분)<input type="number" name="max_minutes" min={1} max={1440} required defaultValue={options.max_minutes}/></label>
+            <label className="check"><input type="checkbox" name="auto_collect" defaultChecked={options.auto_collect}/>자동 수집 설정</label>
+            <label>수집 주기 (분)<input type="number" name="interval_minutes" min={5} max={1440} required defaultValue={options.interval_minutes}/></label>
+          </div>
+          <p>자동 수집은 설정값만 보관합니다. 이번 단계에서는 수동 테스트만 실행합니다.</p>
+          <Feedback error={action.error} notice={!dirty ? action.notice : undefined}/>
+          <Submit busy={action.busy} label="설정 적용"/>
+        </form>
+      </section>
+      <div className="min-w-0">
+        <div className="feedback flex gap-2 items-center mb-4"><ShieldCheck size={18}/>테스트 결과는 저장하지 않습니다. 선택 등록한 룰과 로그소스는 로컬 DB에 남습니다.</div>
+        {dirty ? <section className="panel connection">설정을 적용한 뒤 테스트하세요.</section> :
+          <Diagnostics key={action.revision} options={options}/>}
+      </div>
+    </div>
+  </div>
+}
+
+export function Integration() {
+  const {data, error} = useData<Options>('/integration/settings')
+  return data ? <Console initial={data}/> : <Feedback error={error} notice="연동 설정을 불러오는 중…"/>
+}

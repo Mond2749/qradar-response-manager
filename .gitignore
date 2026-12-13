@@ -1,0 +1,76 @@
+# 로컬 환경 변수와 인증정보
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.crt
+*.cer
+*.der
+private/
+secrets/
+certificates/
+.aws/
+
+# Python 가상 환경, 빌드, 테스트
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+
+# React 및 TypeScript
+node_modules/
+.vite/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+
+# 실제 운영 데이터와 API 응답은 저장소 외부에서 관리한다.
+operational_data/
+api_responses/
+*.har
+*.jsonl
+
+# 로컬 데이터, 업로드, 생성물
+/data/
+/volumes/
+/pgdata/
+uploads/
+exports/
+attachments/
+generated/
+logs/
+*.log
+*.sql.gz
+*.dump
+*.sqlite
+*.sqlite3
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+*.eml
+*.msg
+~$*
+
+# 개발 도구와 운영체제
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store

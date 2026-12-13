@@ -1,0 +1,161 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+
+from .aql import QueryError, checked_id, execute
+from .classification import classify, decision, normalize
+from .models import LogRow, Offense, Subject, Rule
+from .roster import Directory
+
+
+def identify(row, config):
+    uid = row.get(config["user_id_field"])
+    name = row.get(config["user_name_field"])
+    if not isinstance(uid, str) or not isinstance(name, str) or not uid.strip() or not name.strip():
+        return None
+    # Mock 원본에 포함된 기준 식별값과 다른 사람을 가리키는 설정은 보류한다.
+    if row.get("user_id", uid) != uid or row.get("user_name", name) != name:
+        return None
+    return uid, name
+
+
+async def extract(db, client, plan, event):
+    async def search(stage, user=None):
+        return (await execute(db, client, plan, event, plan["sources"], plan["rules"], stage, user))["rows"]
+
+    if plan["identity_mode"] == "field":
+        field = plan["offense_field"]
+        if field == "offense_source" and event["offense_type"] != "mock_user":
+            raise QueryError("Offense 인덱스 유형 확인 필요")
+        ids = {checked_id(event.get(field))}
+    else:
+        identities = await search("identity")
+        ids = {checked_id(r.get(plan["user_id_field"])) for r in identities}
+        if not ids:
+            return []
+    rows = []
+    if plan["query_mode"] == "user" or "{{user_id}}" in plan["aql"]:
+        for uid in sorted(ids):
+            subset = await search("logs", uid)
+            if not subset:
+                raise QueryError("대상자 상세 결과 없음")
+            rows.extend(subset)
+            if len(rows) > plan["max_rows"]:
+                raise QueryError("최대 결과 건수 초과")
+    else:
+        rows = await search("logs")
+    names = {}
+    for row in rows:
+        identity = identify(row, plan)
+        if (not identity or identity[0] not in ids
+                or [row["rule_id"], row["logsourceid"]] not in plan["pairs"]):
+            raise QueryError("식별 오류")
+        uid, name = identity
+        if names.setdefault(uid, name) != name:
+            raise QueryError("동일 ID에 여러 이름이 존재합니다.")
+    if rows and set(names) != ids:
+        raise QueryError("대상자별 로그 누락")
+    return rows
+
+
+def persist(db, offense, batches):
+    directory = Directory(db)
+    sequence = 0
+    for plan, rows in batches:
+        subjects = {}
+        for row in rows:
+            uid, name = identify(row, plan)
+            if uid not in subjects:
+                subject = Subject(offense_id=offense.id, policy_id=plan["id"], config=plan,
+                                  user_id=uid, user_name=name)
+                directory.apply(subject)
+                db.add(subject)
+                db.flush()
+                subjects[uid] = subject.id
+            sequence += 1
+            db.add(LogRow(offense_id=offense.id, sequence=sequence, payload=row, user_id=uid,
+                          user_name=name, subject_id=subjects[uid]))
+
+
+async def collect(db, client, extended=False, key=None):
+    events = await client.list_events()
+    if events.state != "complete":
+        raise ValueError("탐지 목록 조회 실패")
+    added = updated = skipped = 0
+    for raw in events.rows:
+        if key is not None and raw["id"] != key:
+            continue
+        if not extended and key is None and raw["id"] >= 8000:
+            continue
+        event = normalize(raw)
+        offense = db.get(Offense, event["id"])
+        if offense:
+            timestamp = offense.detected_at
+            event["start_time"] = (timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)).isoformat()
+        result = classify(db, event)
+        if not offense:
+            offense = Offense(id=event["id"], detected_at=datetime.fromisoformat(event["start_time"]),
+                              rule_id=raw["rule_id"] if raw.get("rule_id") and db.get(Rule, raw["rule_id"]) else None,
+                              status="수집", reason="", event=event)
+            db.add(offense)
+            db.flush()
+            added += 1
+        else:
+            offense.event = event
+            updated += 1
+        prior = db.scalars(select(Subject).filter_by(offense_id=offense.id)).all()
+        if result.state != "분류 완료":
+            decision(db, offense, result.state, result.reason)
+            continue
+        if prior:
+            # 정책과 룰 범위가 바뀐 과거 자료를 새 정책 소명에 재사용하지 않는다.
+            old = {(p.policy_id, tuple(map(tuple, p.config.get("pairs", [])))) for p in prior}
+            new = {(p["id"], tuple(map(tuple, p["pairs"]))) for p in result.plans}
+            if old != new and not (all(not pairs for _, pairs in old) and
+                                   {p.policy_id for p in prior} == {p["id"] for p in result.plans}
+                                   and len(event["rules"]) == 1):
+                decision(db, offense, "재검토", "과거 소명 건과 현재 정책 연결이 다릅니다.")
+                continue
+            if key is not None:
+                try:
+                    for plan in result.plans:
+                        rows = await extract(db, client, plan, event)
+                        expected = sorted((p.user_id, p.user_name) for p in prior if p.policy_id == plan["id"])
+                        if sorted({identify(row, plan) for row in rows}) != expected:
+                            raise QueryError("기존 대상자와 재조회 결과가 다릅니다.")
+                except QueryError as exc:
+                    decision(db, offense, "재검토", str(exc))
+                    continue
+            if offense.status != "수집 완료":
+                directory = Directory(db)
+                for subject in prior:
+                    directory.apply(subject)
+            if not offense.snapshot.get("plans"):
+                offense.snapshot = {**offense.snapshot, "plans": result.plans}
+            decision(db, offense, "수집 완료", result.reason)
+            skipped += 1
+            updated -= 1
+            continue
+        if offense.status == "결과 없음" and key is None:
+            skipped += 1
+            updated -= 1
+            continue
+        systems = {plan["service_id"] for plan in result.plans}
+        offense.service_id = next(iter(systems)) if len(systems) == 1 else None
+        offense.policy_id = result.plans[0]["id"] if len(result.plans) == 1 else None
+        offense.snapshot = {"plans": result.plans}
+        batches = []
+        try:
+            for plan in result.plans:
+                batches.append((plan, await extract(db, client, plan, event)))
+        except QueryError as exc:
+            reason = str(exc)
+            state = reason if reason in ("조회 실패", "시간 초과", "식별 오류") else "검토 필요"
+            decision(db, offense, state, reason)
+            continue
+        if not all(rows for _, rows in batches):
+            decision(db, offense, "결과 없음", "원본 로그가 없습니다.")
+            continue
+        persist(db, offense, batches)
+        decision(db, offense, "수집 완료", result.reason)
+    return {"added": added, "reviewed": updated, "skipped": skipped}

@@ -1,0 +1,189 @@
+from datetime import datetime
+
+from sqlalchemy import func, JSON, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Service(Base):
+    __tablename__ = "service"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+    description: Mapped[str] = mapped_column(default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class Policy(Base):
+    __tablename__ = "policy"
+    __table_args__ = (UniqueConstraint("service_id", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int] = mapped_column(ForeignKey("service.id"))
+    name: Mapped[str]
+    description: Mapped[str] = mapped_column(default="")
+    severity: Mapped[str] = mapped_column(default="중간")
+    active: Mapped[bool] = mapped_column(default=True)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    mail_template: Mapped[str | None]
+    summary_template: Mapped[str | None]
+    explanation: Mapped[str] = mapped_column(default="", server_default="")
+    excel_template: Mapped[str | None]
+
+
+class Extraction(Base):
+    __tablename__ = "extraction"
+    policy_id: Mapped[int] = mapped_column(ForeignKey("policy.id", ondelete="CASCADE"), primary_key=True)
+    aql: Mapped[str] = mapped_column(default="")
+    identity_mode: Mapped[str] = mapped_column(default="events", server_default="events")
+    offense_field: Mapped[str] = mapped_column(default="offense_source", server_default="offense_source")
+    identity_aql: Mapped[str] = mapped_column(default="", server_default="")
+    query_mode: Mapped[str] = mapped_column(default="offense", server_default="offense")
+    minutes: Mapped[int] = mapped_column(default=60, server_default="60")
+    max_rows: Mapped[int] = mapped_column(default=500, server_default="500")
+    timeout: Mapped[int] = mapped_column(default=15, server_default="15")
+    fields: Mapped[list] = mapped_column(JSON, default=lambda: ["marker", "action"])
+    user_id_field: Mapped[str] = mapped_column(default="user_id")
+    user_name_field: Mapped[str] = mapped_column(default="user_name")
+    field_mapping: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    aggregation: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Rule(Base):
+    __tablename__ = "qradar_rule"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    name: Mapped[str]
+
+
+    rule_type: Mapped[str] = mapped_column(default="custom", server_default="custom")
+    description: Mapped[str] = mapped_column(default="", server_default="")
+    active: Mapped[bool] = mapped_column(default=True, server_default="true")
+
+
+class RuleMapping(Base):
+    __tablename__ = "rule_mapping"
+    rule_id: Mapped[int] = mapped_column(ForeignKey("qradar_rule.id"), primary_key=True)
+    policy_id: Mapped[int] = mapped_column(ForeignKey("policy.id"), primary_key=True)
+    source: Mapped[str]
+
+
+class Offense(Base):
+    __tablename__ = "offense"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    rule_id: Mapped[int | None] = mapped_column(ForeignKey("qradar_rule.id"))
+    event: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    reason: Mapped[str] = mapped_column(default="", server_default="")
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("service.id"))
+    policy_id: Mapped[int | None] = mapped_column(ForeignKey("policy.id"))
+    snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str]
+
+
+class Roster(Base):
+    __tablename__ = "roster_import"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    columns: Mapped[dict] = mapped_column(JSON)
+
+
+class Employee(Base):
+    __tablename__ = "employee"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    roster_id: Mapped[int] = mapped_column(ForeignKey("roster_import.id"), index=True)
+    user_id: Mapped[str]
+    user_name: Mapped[str]
+    email: Mapped[str]
+
+
+class Subject(Base):
+    __tablename__ = "subject_case"
+    __table_args__ = (
+        UniqueConstraint("offense_id", "user_id", "policy_id", name="uq_case_policy"),
+        UniqueConstraint("id", "offense_id", "user_id", "user_name"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offense_id: Mapped[int] = mapped_column(ForeignKey("offense.id"))
+    user_id: Mapped[str]
+    user_name: Mapped[str]
+    policy_id: Mapped[int] = mapped_column(ForeignKey("policy.id"))
+    config: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    roster_id: Mapped[int] = mapped_column(ForeignKey("roster_import.id"))
+    email: Mapped[str | None]
+    status: Mapped[str]
+
+
+class LogRow(Base):
+    __tablename__ = "log_row"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["subject_id", "offense_id", "user_id", "user_name"],
+            ["subject_case.id", "subject_case.offense_id", "subject_case.user_id", "subject_case.user_name"],
+        ),
+        UniqueConstraint("offense_id", "sequence"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offense_id: Mapped[int] = mapped_column(ForeignKey("offense.id"))
+    sequence: Mapped[int]
+    subject_id: Mapped[int | None]
+    user_id: Mapped[str]
+    user_name: Mapped[str]
+    payload: Mapped[dict] = mapped_column(JSON)
+
+
+class LogSource(Base):
+    __tablename__ = "log_source"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    name: Mapped[str]
+    action: Mapped[str]
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("service.id"), index=True)
+    active: Mapped[bool] = mapped_column(default=True)
+
+
+class PolicySource(Base):
+    __tablename__ = "policy_source"
+    policy_id: Mapped[int] = mapped_column(ForeignKey("policy.id", ondelete="CASCADE"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("log_source.id", onupdate="CASCADE"), primary_key=True)
+
+
+class ExceptionCondition(Base):
+    __tablename__ = "exception_condition"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    rule_id: Mapped[int | None]
+    rule_name: Mapped[str | None]
+    source_id: Mapped[int | None]
+    keyword: Mapped[str | None]
+    reason: Mapped[str]
+    active: Mapped[bool]
+
+
+class Decision(Base):
+    __tablename__ = "offense_decision"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offense_id: Mapped[int] = mapped_column(ForeignKey("offense.id"), index=True)
+    status: Mapped[str]
+    reason: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Execution(Base):
+    __tablename__ = "aql_execution"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    offense_id: Mapped[int] = mapped_column(index=True)
+    policy_id: Mapped[int | None]
+    user_id: Mapped[str | None]
+    stage: Mapped[str]
+    query: Mapped[str]
+    status: Mapped[str]
+    count: Mapped[int]
+    elapsed_ms: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DemoVersion(Base):
+    __tablename__ = "demo_version"
+    id: Mapped[int] = mapped_column(primary_key=True)
