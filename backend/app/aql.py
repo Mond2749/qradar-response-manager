@@ -114,6 +114,7 @@ async def execute(db, client, config, event, sources, rules, stage="logs", user=
 
 async def _execute(db,client,config,event,sources,rules,stage,user,start,end,preview,test):
     from . import diagnostics as log
+    from .qradar.live import RemoteError
     began = monotonic()
     key = None
     if not preview:
@@ -125,8 +126,10 @@ async def _execute(db,client,config,event,sources,rules,stage,user,start,end,pre
         query, selected, uid, start, end = render(config, event, sources, stage, user, start, end)
         if not preview:
             async with asyncio.timeout(config["timeout"]):
-                key = await client.start_search(event["id"], query, user_id=uid, source_ids=selected,
-                                                rule_ids=rules, start=start, end=end, anchor=event["start_time"])
+                key = await client.start_search(
+                    event["id"], query, user_id=uid, source_ids=selected, rule_ids=rules,
+                    start=start, end=end, anchor=event["start_time"], plan=config, event=event, stage=stage,
+                )
                 while (state := await client.search_status(key)) in ("WAITING", "RUNNING"):
                     await asyncio.sleep(0.01)
                 if state == "TIMEOUT":
@@ -139,24 +142,38 @@ async def _execute(db,client,config,event,sources,rules,stage,user,start,end,pre
                         raise QueryError("조회 실패")
                     if len(rows) + len(page.rows) > config["max_rows"]:
                         raise QueryError("최대 결과 건수 초과")
+                    source_field = config.get("field_mapping", {}).get("logsource_id", "logsourceid")
                     for row in page.rows:
-                        if (row.get("offense_id") != event["id"] or row.get("logsourceid") not in selected
+                        source_id = row.get(source_field)
+                        if isinstance(source_id, str) and source_id.isdecimal():
+                            source_id = int(source_id)
+                        if (row.get("offense_id") != event["id"] or source_id not in selected
                                 or row.get("rule_id") not in rules
-                                or (uid and (row.get("user_id") != uid or row.get(config["user_id_field"]) != uid))):
+                                or (uid and (row.get("user_id") not in (None, uid)
+                                             or row.get(config["user_id_field"]) != uid))):
                             raise QueryError("대상자 또는 탐지 범위 불일치")
-                    rows.extend(page.rows)
+                        rows.append({**row, "logsourceid": source_id})
                     if len(page.rows) < 2:
                         break
-    except (QueryError, TimeoutError, KeyError) as error:
-        status = "시간 초과" if isinstance(error, TimeoutError) else str(error)
+    except (QueryError, RemoteError, TimeoutError, KeyError) as error:
+        message = str(error)
+        status = "시간 초과" if isinstance(error, TimeoutError) or "시간 초과" in message else message
         rows = []
     finally:
         if key:
             if status == "시간 초과":
-                await client.cancel_search(key)
-                log.event("aql","CANCEL",state="OK",ariel_id=log.search_id(key))
-            await client.cleanup_search(key)
-            log.event("aql","CLEANUP",state="OK",ariel_id=log.search_id(key))
+                try:
+                    await client.cancel_search(key)
+                    log.event("aql","CANCEL",state="OK",ariel_id=log.search_id(key))
+                except (RemoteError, KeyError):
+                    status = "시간 초과 · 검색 취소 실패"
+                    log.event("aql","CANCEL","ERROR",state="FAIL",ariel_id=log.search_id(key))
+            try:
+                await client.cleanup_search(key)
+                log.event("aql","CLEANUP",state="OK",ariel_id=log.search_id(key))
+            except (RemoteError, KeyError):
+                status = "검색 정리 실패" if status == "완료" else status + " · 검색 정리 실패"
+                log.event("aql","CLEANUP","ERROR",state="FAIL",ariel_id=log.search_id(key))
     elapsed = round((monotonic() - began) * 1000)
     if not preview:
         log.query_end(log.query_outcome(None if status=="완료" else status), config.get("id"),len(rows),elapsed,key)

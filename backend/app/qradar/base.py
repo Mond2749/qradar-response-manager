@@ -41,7 +41,7 @@ class QRadarClient(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def list_events(self) -> QueryResult:
+    async def list_events(self, *, offset=0, limit=None) -> QueryResult:
         """탐지 이벤트 목록을 조회한다."""
 
     @abstractmethod

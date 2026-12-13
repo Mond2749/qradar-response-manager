@@ -35,6 +35,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.qradar = create_client("mock", demo=True)
     app.state.connection = Options.from_env(settings)
     app.state.ariel_lock = Lock()
+    app.state.collection_lock = Lock()
     app.state.engine = engine_for(settings)
     register_handlers(app)
     app.include_router(router)

@@ -1,14 +1,40 @@
-# STEP 3-1 인수인계
+# STEP 4 수동 QRadar 수집 인수인계
 
-2026년 12월 13일 마감 · 다음 시험일 2026년 12월 14일 · 한국 시간 기준
+## 현재 상태
 
-**현재 업무 수집은 Mock 전용이다. 실제 Offense 수집 파이프라인 연결은 STEP 3-2에서 진행한다.** 내일 첫 작업은 운영 콘솔의 지원 버전과 응답 구조를 수동으로 확인하는 것이다. 운영 QRadar 접속과 실제 메일 발송은 수행하지 않았다.
+작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4의 QRadar Offense 미리보기·명시적 승인·수동 수집 파이프라인을 구현했다. 기존 수집·분류·AQL·대상자 분리와 소명 상태 및 이력을 재사용한다.
+
+- 검증: Backend Pytest **75 passed**, 기본 브라우저 **4 passed**, 업무 흐름 브라우저 **9 passed**, TypeScript 검사와 Production Build 통과.
+- 마이그레이션: Alembic 단일 head `4f52c9a381d0`, PostgreSQL 오프라인 SQL 렌더링 통과. 운영 DB에 적용하지 않았다.
+- Real Client: `httpx.MockTransport` 기반 가상 응답으로만 시험. 실제 QRadar와 메일 연결은 하지 않았다.
+- 기존 오프라인 패키지: 이전 v0.1.0 산출물 그대로이며 STEP 4 변경을 포함하지 않는다. 패키지 재생성은 후속 개발 완료 뒤 진행한다.
+- Git: 변경은 미커밋 상태다. 커밋, 태그 변경, Push는 수행하지 않았다.
+
+## 수집 방법과 로그 위치
+
+**탐지 현황 → QRadar 수동 수집**에서 기간과 선택적 Offense ID를 입력해 미리보기한다. 대상 분류와 범위를 검토하고 별도 승인해야 수집이 시작된다. 작업 상태와 결과별 Trace ID는 화면에서 확인한다. 자동 수집은 없고, 실패 시 Real에서 Mock으로 대체하지 않는다. 이메일·Excel 생성, 승인·발송 기능은 범위 밖이다.
+
+실행 데이터 경로의 `logs\collection.log`, `logs\aql.log`, `logs\error.log`를 같은 Trace ID로 확인한다. 기본 Windows Portable 경로는 실행 폴더의 `data\logs`; `portable.json`의 `data_root`를 변경했으면 해당 폴더 아래 `logs`다. 자세한 진단 ZIP 생성 및 반출 주의는 [장애 대응 안내](TROUBLESHOOTING.md)를 따른다.
+
+## 다음 작업 및 미검증 사항
+
+1. 승인된 시험 환경의 QRadar 버전·권한·필드명·시간대·기본 Notification/Offense 예외 기준을 확인한다.
+2. 전용 격리 DB에서 Real 수동 Offense 수집, Ariel AQL 필드 매핑, 결과 건수·시간 제한 및 검색 취소·정리를 시험한다. 정책 위반 또는 민감정보 노출이 있으면 진행을 중단한다.
+3. 실제 운영 데이터 격리·보존 정책 결정 후 메일/Excel 미리보기(STEP 5)를 별도 범위로 개발한다. 배포 패키지는 추가 개발 완료 뒤 최신 소스 기준으로 재생성하고 해시를 검증한다.
+
+운영 QRadar 호환성, 실제 PostgreSQL 운영 DB 마이그레이션, Windows VDI 정책과 실제 장애 환경은 확인하지 않았다.
+
+---
+
+## STEP 3-1 당시 인수인계 기록 (2026-12-13)
+
+아래 내용은 STEP 4 개발 전의 환경·오프라인 패키지 검증 스냅샷이다. 현재 실행 상태나 STEP 4 포함 패키지로 해석하지 않는다.
 
 ## VDI 폐쇄망 반입판
 
 [오프라인 안내](../deploy/README_OFFLINE.md)에 따라 Windows x64 Portable을 먼저 사용한다. 각 ZIP 루트에도 안내서와 공식 API 참조표를 동봉한다. 기본 접속 포트는 8000이다. 빈 시험 DB와 시연 DB는 분리한다. 가상 자료 확인에는 start.bat -Mock을 사용하고 stop.bat -Mock으로 종료한다. 종료 후 빈 DB에서 start.bat을 실행한다. 아래 개발 PC의 DB 볼륨과 기존 16건은 전달하지 않는다. 승인된 영구 저장소와 현재 Windows 프로필 보존 여부를 우선 확인한다.
 
-## 마감 시점의 실행 상태
+### 당시 개발 환경 스냅샷
 
 | 확인 항목 | 결과 |
 | --- | --- |
@@ -19,12 +45,12 @@
 | 현재 제한 | 연결 5초, 검색 20초, 최대 10건, 최대 60분. 자동 수집 주기 30분은 설정값만 보관하며 예약 작업은 없다. |
 | 데이터 | 기존 PostgreSQL 볼륨 `pgdata` 유지. 호스트 포트는 55432. 최신 적용 마이그레이션은 `9f72d43c315a` |
 
-## 구현 및 검증 범위
+### 당시 구현 및 검증 범위
 
 - [STEP 3](STEP3.md)의 시스템·로그소스·정책·룰 매핑, 예외 판정, Mock 수집, 대상자별 로그 분리와 가상 명단 매핑을 유지한다. 가상 별빛포털의 로그소스 9601, 룰 9651, Offense 960001과 대상자 A의 로그 2건은 재검증용으로 남아 있다.
 - [연동 시험 화면](http://127.0.0.1:5173/integrations)의 Real 모드는 수동 진단에만 적용된다. 인증·버전, Offense, 로그소스, 룰, Ariel 검색을 각각 시험한다. Offense와 검색 응답은 마스킹된 구조와 필드 매핑 결과로 확인한다. 진단만으로 업무 DB에 Offense, 소명 건, 원본 로그 또는 검색 이력이 생기지 않는다.
 - **선택 등록**은 로컬 DB에 신규 룰·로그소스 ID와 이름을 저장한다. 기존 매핑과 이름은 유지한다. 정책·예외를 편집해도 로컬 데이터가 바뀐다. 현재 시연 DB는 그대로 두고 운영 명칭의 저장이나 매핑 시험이 필요하면 별도로 승인된 시험 DB를 사용한다.
-- 최종 전체 검증에서 **Pytest 68개, 기본 브라우저 4개, 업무 흐름 브라우저 8개**가 통과했다. TypeScript 검사와 Production Build도 통과했다. 별도 PostgreSQL 테스트 DB에서 소명 상태와 이력이 Backend 재시작 후에도 유지되는 것을 확인했다. 실제 QRadar 요청은 하지 않았다.
+- STEP 3-1 당시 검증에서 **Pytest 68개, 기본 브라우저 4개, 업무 흐름 브라우저 8개**가 통과했다. 이는 STEP 4 변경 전 결과다.
 
 ## 추가 구현 · 담당자 소명 진행 관리
 
@@ -65,19 +91,19 @@ Invoke-RestMethod http://127.0.0.1:5173/api/v1/integration/settings |
 
 **실제 운영 데이터와 API 응답은 저장소 외부에서 관리한다.** [.gitignore](../.gitignore)는 환경변수 파일, 인증서·개인키, HAR 캡처, JSONL 파일과 모든 깊이의 `private/`, `secrets/`, `certificates/`, `operational_data/`, `api_responses/`, `exports/`를 제외한다. `.env.example`은 Git에 포함되므로 실제 값을 넣지 않는다. Mock과 프로젝트 설정에 필요한 일반 JSON은 유지한다. 일반 JSON과 SQL 덤프는 확장자만으로 제외되지 않으므로 커밋 전 내용을 확인한다.
 
-## 다음 개발 단계
+### 당시 다음 개발 계획 (이후 STEP 4에서 구현)
 
-**STEP 3-2에서 실제 Offense 수집 파이프라인을 연결한다.** 기존 [로드맵](ROADMAP.md)의 STEP 4에 앞서 이 단계를 진행한다. 현장에서 확인한 API 버전, 권한, 시간대, 식별 필드, 룰과 소스의 관계, 예외 기준을 바탕으로 실제 응답 정규화와 정책 분류를 연결한다. Mock 데이터와의 ID 충돌, 재수집 중복, 제외·미분류 분리, 대상자 혼입 차단, 저장 범위와 보존 기준을 먼저 검증한다.
+**당시에는 STEP 3-2에서 실제 Offense 수집 파이프라인을 연결할 계획이었다.** 해당 파이프라인은 현재 STEP 4에서 구현했으나 운영 환경 확인은 남아 있다.
 
-STEP 4의 소명 메일·Excel 생성과 승인·발송 기능은 이번 단계에 포함하지 않는다.
+소명 메일·Excel 생성과 승인·발송은 구현 범위 밖이며 미완료다.
 
 ## 폐쇄망 장애 진단
 
-진단판에서 `diagnose.bat`으로 먼저 점검하고, 기동 실패 시 `data/logs/startup.log`와 `error.log`를 확인한다. 시연 프로필에는 `-Mock`을 붙인다. 서버가 꺼져 있어도 `collect_logs.bat`으로 마스킹된 ZIP을 만들 수 있다. [장애 대응 안내](TROUBLESHOOTING.md)를 참고한다. 실제 QRadar 통신은 승인 후 수동 점검하며 실제 Offense 수집 연결은 STEP 3-2 범위다.
+진단판에서 `diagnose.bat`으로 먼저 점검하고, 기동 실패 시 `data/logs/startup.log`와 `error.log`를 확인한다. 수동 수집 실패는 Trace ID와 `collection.log`, `aql.log`, `error.log`를 대조한다. 시연 프로필에는 `-Mock`을 붙인다. 서버가 꺼져 있어도 `collect_logs.bat`으로 마스킹된 ZIP을 만들 수 있다. [장애 대응 안내](TROUBLESHOOTING.md)를 참고한다. 실제 QRadar 연결 검증은 승인된 현장 시험으로 남아 있다.
 
-## 최종 오프라인 패키지 검증
+### STEP 3-1 당시 오프라인 패키지 검증 (STEP 4 이전)
 
 - Windows Portable은 별도 폴더와 포트에서 `preflight.bat`, `start.bat`, `status.bat`, `stop.bat`, `diagnose.bat`, `collect_logs.bat`을 확인했다. PATH에서 Docker, 시스템 Python, Node.js/npm, PostgreSQL 도구를 제외해도 동봉된 Python 3.14.11과 PostgreSQL 17.12로 Mock/빈 프로필을 각각 기동했다. DB 재시작 영속성과 실패 시 로그 생성을 확인했다. 이 Windows 호스트에는 VC++ 런타임 DLL이 있었으며, DLL이 없는 Windows 환경은 검증하지 않았다.
 - Docker Offline은 개발 Compose와 다른 프로젝트, 포트 및 테스트 볼륨에서 이미지를 오프라인 로드하고 Mock/빈 프로필의 Health, 웹, 진단, 로그 ZIP과 종료를 확인했다. 진단 ZIP은 `diagnosis.json`, `errors.log`만 포함하며 민감 경로와 합성 테스트 식별자 누출이 없었다. 테스트 전용 컨테이너와 볼륨만 제거했다. 기존 개발용 Compose, DB 및 이전 Docker 볼륨은 유지했다.
 - Offline Dev ZIP 6,684개 파일의 `FILES.sha256`과 현재 소스 66개 파일의 일치를 확인했다. 격리 경로에서 wheelhouse 기반 Python 설치와 `pip check`, Pytest 68개, `npm ci --offline`, TypeScript 및 Production Build를 통과했다. npm의 esbuild 설치 스크립트 허용 목록 경고는 있었지만 빌드는 성공했다.
-- 세 패키지를 최신 문서/소스 기준으로 재생성하고 ZIP 내부 해시와 외부 `SHA256SUMS.txt`를 재검증했다. 실제 QRadar, 실제 메일, VDI 보안 정책·재부팅 및 백업 복원은 검증하지 않았다.
+- STEP 3-1 당시 v0.1.0 기준 소스/문서로 세 패키지를 재생성하고 ZIP 내부 해시와 외부 `SHA256SUMS.txt`를 재검증했다. 이 산출물에는 STEP 4 변경이 없다. 실제 QRadar, 실제 메일, VDI 보안 정책·재부팅 및 백업 복원은 검증하지 않았다.

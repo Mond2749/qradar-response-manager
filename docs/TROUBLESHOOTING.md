@@ -4,6 +4,8 @@
 
 2026-12-13 검증에서 Portable의 정상/실패 기동, 프로필 분리, 진단 및 로그 ZIP 생성을 확인했다. Docker Offline도 별도 테스트 프로젝트에서 Mock/빈 프로필과 로그 수집을 통과했다. 실제 QRadar, 운영 VDI 보안 정책, 재부팅 후 데이터 보존과 백업 복구는 검증하지 않았다. 오류 재현 시에도 실제 시스템에 연결하지 말고 합성 데이터만 사용한다.
 
+위 Portable/Docker Offline 시험은 STEP 4 전 v0.1.0 패키지 기준이다. 현재 STEP 4 소스 변경은 오프라인 패키지에 포함되어 있지 않다. 새 패키지 검증 전까지는 기존 배포 ZIP으로 수동 QRadar 수집을 시도하지 않는다.
+
 ## 첫 3분에 확인할 사항
 
 ```powershell
@@ -33,6 +35,7 @@ Get-Content .\data\logs\error.log -Encoding UTF8 -Tail 10
 | migration.log | Alembic 적용 및 시연 초기 데이터 준비 |
 | qradar_api.log | 경로 형식, 메서드, API 버전, 응답 코드, 소요 시간, 건수 |
 | aql.log | 정책, 검색 상태와 시간, 혼입·필드 검증, 취소 및 정리 |
+| collection.log | 수동 Offense 수집 미리보기, 작업 시작·완료·실패와 Trace ID |
 | workflow.log | 수집, 소명 상태 변경 등 업무 요청의 결과 |
 | error.log | 모든 모듈의 ERROR 모음 |
 
@@ -60,6 +63,7 @@ Windows는 프로그램을 종료하고 portable.json에서 `log_level`, `log_ma
 | 인증 및 권한 오류 · AUTH, DENIED | API 연동 설정에서 인증 수동 시험, qradar_api.log | 401은 토큰 유효성 및 대상 콘솔을 확인한다. 403은 조회 권한 범위를 관리자에게 문의한다. 헤더와 토큰을 기록하지 않는다. |
 | 경로, 버전, 제한 또는 응답 오류 | API 버전 수동 확인, qradar_api.log | NOT_FOUND는 경로와 ID, VERSION은 지원 버전과 형식, THROTTLE은 요청 간격, REMOTE는 서버 상태, JSON은 반환 형식을 확인한다. 반복 호출을 멈춘 뒤 소량으로 재시험한다. |
 | AQL 오류 · SEARCH_ERROR, TIMEOUT, MAPPING, MIXED | `Get-Content .\data\logs\aql.log -Encoding UTF8 -Tail 20`, qradar_api.log | 정책과 룰 연결, 조회 기간, 건수, 사용자 및 소스 식별 필드를 확인한다. CANCEL과 CLEANUP 결과를 본다. 혼입 또는 정리 실패 시 자동 처리를 중지하고 담당자에게 이관한다. |
+| 수동 Offense 수집 실패 · collection | 화면에 표시된 Trace ID, `collection.log`, `aql.log`, `error.log` | 먼저 같은 Trace ID의 수집 상태와 Offense별 사유를 대조한다. `collection.log`에는 수집 작업 결과, `aql.log`에는 검색·혼입·취소·정리 결과가 남는다. 원본 API 응답이나 AQL 본문을 수집 로그에 붙여넣지 않는다. |
 | VDI 정책으로 차단 | `Get-ExecutionPolicy -List`, `Test-Path .\tools\launch.ps1`, startup.log | 허용된 경로, 서명, AppLocker 등 사내 정책과 보안 솔루션 차단 이력을 담당자에게 확인한다. 실행 정책 변경, 차단 해제 및 우회 실행은 하지 않는다. |
 
 추가 원인 값은 ACCESS 권한 문제, DISK 디스크 부족, AUTH 인증 오류, REFUSED 연결 거부, TIMEOUT 지연, DRIVER 모듈 로딩, MISSING 파일 누락을 뜻한다. PostgreSQL 서버 출력, SQL, 하위 도구의 원문 오류는 분석 로그에 복제하지 않는다.

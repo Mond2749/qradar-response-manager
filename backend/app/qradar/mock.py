@@ -63,9 +63,9 @@ class MockQRadarClient(QRadarClient):
     async def cleanup_search(self, search_id):
         self.searches.pop(search_id, None)
 
-    async def list_events(self):
+    async def list_events(self, *, offset=0, limit=None):
         if self.scenario:
-            return QueryResult((self.scenario,))
+            return QueryResult((self.scenario,)[offset:offset + limit if limit is not None else None])
         if not self.demo:
             return QueryResult()
         events = []
@@ -82,7 +82,7 @@ class MockQRadarClient(QRadarClient):
                 "start_time": moment.isoformat(), "last_updated_time": moment.isoformat(),
                 "source_ip": "192.0.2.10",
             })
-        return QueryResult(tuple(events))
+        return QueryResult(tuple(events[offset:offset + limit if limit is not None else None]))
 
     async def list_rules(self, offset=0):
         return QueryResult(tuple({"id": k, "name": v} for k, v in (RULES | EXTRA).items())[offset:] if self.demo else ())

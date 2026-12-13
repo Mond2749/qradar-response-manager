@@ -6,9 +6,11 @@ IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과
 
 **STEP 3-1**에서 [API 연동 설정](http://127.0.0.1:5173/integrations)에 Mock 및 Real 수동 시험, 응답 구조와 정책 필드 미리보기, 로그소스·룰 비교와 선택 등록을 추가했다. [QRadar 연동 시험 안내](docs/QRADAR_INTEGRATION.md)에 준비 절차와 복귀 방법을 정리했다. 실제 운영 콘솔과의 호환성은 현장에서 확인해야 한다.
 
+**STEP 4**에서는 탐지 현황에서 QRadar Offense를 미리 보고 명시적으로 승인한 뒤 수집하는 공통 파이프라인을 구현했다. Mock과 Real은 기존 분류·정책별 대상자 식별 및 AQL 로그 수집 흐름을 사용하고, 작업 결과와 Trace ID를 기록한다. Real 경로는 합성 HTTP 응답으로만 검증했으며 운영 QRadar 호환성은 확인하지 않았다.
+
 Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
 
-> **현재 범위:** 탐지와 소명 진행 상태는 Mock 기반이다. Real 모드는 수동 연결 진단 도구일 뿐, 실제 QRadar Offense 수집 파이프라인은 아직 연결되지 않았다. 실제 QRadar 접속과 메일 발송은 검증하거나 수행하지 않았다. 메일 템플릿, 대상자별 Excel 생성, 승인 및 발송 기능도 미완료다.
+> **현재 범위:** 실제 수집은 담당자가 탐지 현황에서 미리보기와 명시적 확인을 거쳐 수동 실행해야 한다. 자동 수집은 없다. 실제 QRadar 접속과 메일 발송은 검증하거나 수행하지 않았다. 메일 템플릿, 대상자별 Excel 생성, 승인 및 발송 기능도 미완료다. STEP 4 이전에 검증한 오프라인 패키지에는 이번 STEP 4 변경이 포함되어 있지 않다.
 
 ### 소명 진행 관리
 
@@ -97,7 +99,13 @@ if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -D
 
 선택적으로 루트의 `.env`에서 `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT`와 `LOG_LEVEL`을 변경한 뒤 재시작한다. 로컬 Vite는 `/api` 요청을 설정된 백엔드 포트로 전달한다. Compose 내부에서는 `http://backend:8000`으로 전달한다. 호스트 주소와 테스트 URL에는 변경한 포트를 사용한다.
 
-`QRADAR_MODE`의 기본값은 `mock`이며 `real`은 수동 진단에만 적용한다. `POSTGRES_*`의 예시 값은 로컬 개발 전용이다. 실제 인증정보를 사용하지 않는다. 이 구성에는 인증 기능이 없으며 웹과 API는 로컬에서만 사용한다.
+`QRADAR_MODE`의 기본값은 `mock`이다. `real`은 연결 진단 및 화면에서 명시적으로 승인한 수동 수집에만 사용한다. 자동 수집은 실행하지 않는다. `POSTGRES_*`의 예시 값은 로컬 개발 전용이다. 실제 인증정보를 사용하지 않는다. 이 구성에는 인증 기능이 없으며 웹과 API는 로컬에서만 사용한다.
+
+### STEP 4 수동 Offense 수집
+
+**탐지 현황 → QRadar 수동 수집**에서 조회 시간과 선택적 Offense ID를 입력하고 미리보기를 실행한다. Offense 목록과 분류 결과를 검토해 수집 대상을 선택한 다음, 별도 확인 단계에서 승인해야 수집이 시작된다. 진행 상태, 성공·실패·중복·제외·미분류 건수와 Trace ID를 화면에서 확인한다. 미리보기는 민감한 원본 필드를 반환하지 않는다. 재수집은 기존 소명 상태와 담당자 의견을 덮어쓰지 않는다.
+
+개발 환경의 로그 기본 경로는 실행 데이터 경로의 `logs` 폴더다. 로컬 백엔드는 기본적으로 `backend\data\logs`; Windows Portable은 `portable.json`의 `data_root\logs` (기본 `data\logs`)에 기록한다. 장애 분석은 해당 요청의 Trace ID와 `collection.log`, `aql.log`, `error.log`를 함께 확인한다. 진단 ZIP 생성과 반출 시에는 [장애 대응 안내](docs/TROUBLESHOOTING.md)의 민감정보 확인 절차를 따른다.
 
 ### 테스트
 
@@ -115,7 +123,7 @@ npm.cmd --prefix frontend run test:workflow
 - `test:workflow`는 별도 로컬 포트 18131, 18132와 메모리 DB를 사용한다. 임직원 명단 교체와 정책 편집은 시연 DB에 영향을 주지 않는다.
 - 대시보드는 DB의 소명 통계와 탐지 목록을 사용한다. 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
 - `npm.cmd --prefix frontend run test:postgres`는 **실행 중인 Mock Compose DB에 시연 데이터를 추가**한다. 시스템 가상 별빛포털, 로그소스 9601, 룰 9651, 정책 및 Offense 960001을 웹에서 등록한다. 재시작 후 등록을 생략하려면 PowerShell에서 `$env:VERIFY_ONLY='1'`을 지정하고 같은 명령을 실행한다. 검증 후 `Remove-Item Env:VERIFY_ONLY`로 해제한다.
-- 2026-12-13 최종 검증: Backend Pytest 68개, 기본 브라우저 4개, 업무 흐름 브라우저 8개가 통과했다. TypeScript 검사와 Production Build도 통과했다. 격리 PostgreSQL에서 Backend 재시작 후 소명 상태·이력 영속성을 확인했다. Offline Dev 패키지에서도 오프라인 Python 설치, Pytest 68개, npm 설치와 Production Build를 통과했다. 오프라인 패키지별 상세 결과는 [인수인계](docs/HANDOVER.md)에 기록한다.
+- STEP 4 소스 검증: Backend Pytest 75개, 기본 브라우저 4개, 업무 흐름 브라우저 9개 통과. TypeScript 검사와 Production Build 통과. Alembic 단일 head 및 오프라인 SQL 렌더링 통과. 브라우저·DB 동작 테스트는 격리된 테스트 DB를 사용했다. 실제 PostgreSQL 운영 마이그레이션과 QRadar는 검증하지 않았다. 상세는 [인수인계](docs/HANDOVER.md)를 참고한다.
 - 주요 코드는 `backend/app/api/v1`, `backend/app/core`, `frontend/src/components`, `frontend/src/pages`에 있다. 메뉴와 경로는 `frontend/src/navigation.ts`에서 관리한다.
 
 ## 후속 작업 · 소명자료 미리보기

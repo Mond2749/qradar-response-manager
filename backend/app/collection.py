@@ -25,8 +25,6 @@ async def extract(db, client, plan, event):
 
     if plan["identity_mode"] == "field":
         field = plan["offense_field"]
-        if field == "offense_source" and event["offense_type"] != "mock_user":
-            raise QueryError("Offense 인덱스 유형 확인 필요")
         ids = {checked_id(event.get(field))}
     else:
         identities = await search("identity")
@@ -77,17 +75,24 @@ def persist(db, offense, batches):
                           user_name=name, subject_id=subjects[uid]))
 
 
-async def collect(db, client, extended=False, key=None):
-    events = await client.list_events()
-    if events.state != "complete":
-        raise ValueError("탐지 목록 조회 실패")
+async def collect(db, client, extended=False, key=None, selected_events=None):
+    if selected_events is None:
+        result = await client.list_events()
+        if result.state != "complete":
+            raise ValueError("탐지 목록 조회 실패")
+        event_rows = result.rows
+    else:
+        event_rows = selected_events
+    registered_names = {row.id: row.name for row in db.scalars(select(Rule))}
+    connection = getattr(client, "options", None)
     added = updated = skipped = 0
-    for raw in events.rows:
+    for raw in event_rows:
         if key is not None and raw["id"] != key:
             continue
         if not extended and key is None and raw["id"] >= 8000:
             continue
-        event = normalize(raw)
+        event = normalize(raw, registered_names,
+                          allow_mock_default=connection is None or connection.mode == "mock")
         offense = db.get(Offense, event["id"])
         if offense:
             timestamp = offense.detected_at
@@ -153,6 +158,11 @@ async def collect(db, client, extended=False, key=None):
             reason = str(exc)
             log.event("workflow",log.query_outcome(reason),"ERROR",policy_id=plan.get("id"))
             state = reason if reason in ("조회 실패", "시간 초과", "식별 오류") else "검토 필요"
+            if any(value in reason for value in (
+                "인증 실패", "권한 부족", "요청 한도 초과", "QRadar 서버 오류", "HTTP 요청 거부",
+                "연결 시간 초과", "연결 실패", "인증서", "검색 정리 실패", "검색 취소 실패",
+            )):
+                state = "조회 실패"
             decision(db, offense, state, reason)
             continue
         if not all(rows for _, rows in batches):

@@ -132,11 +132,12 @@ class LiveQRadarClient(QRadarClient):
     async def versions(self):
         return self._rows(await self._call("GET", VERSIONS, discover=True), 500)
 
-    async def list_events(self):
+    async def list_events(self, *, offset=0, limit=None):
         if self.options is None:
             raise NotImplementedError("연결 설정이 필요합니다.")
-        n = min(5, self.options.max_rows)
-        return self._rows(await self._call("GET", OFFENSES, limit=n, params={"sort": "-start_time"}), n)
+        n = min(5 if limit is None else limit, self.options.max_rows)
+        return self._rows(await self._call("GET", OFFENSES, offset=offset, limit=n,
+                                           params={"sort": "-start_time"}), n)
 
     async def get_event(self, key):
         data = await self._call("GET", f"{OFFENSES}/{int(key)}")
@@ -163,7 +164,10 @@ class LiveQRadarClient(QRadarClient):
         plan = scope["plan"]
         if not 0 < plan["minutes"] <= self.options.max_minutes:
             raise RemoteError("조회 기간 제한 초과")
-        rendered, selected, _, _, _ = render(plan, scope["event"], scope["source_ids"], "logs", scope.get("user_id"))
+        rendered, selected, _, _, _ = render(
+            plan, scope["event"], scope["source_ids"], scope.get("stage", "logs"), scope.get("user_id"),
+            scope.get("start"), scope.get("end"),
+        )
         if rendered != aql or "--" in aql:
             raise RemoteError("허용되지 않은 조회입니다.")
         n = min(self.options.max_rows, plan["max_rows"])

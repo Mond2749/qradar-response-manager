@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import { request } from '../api/client'
-import type { Logs, Rule, Source, Offense, OffenseDetail, Policy, Service, Subject, SubjectDetail } from '../api/types'
+import type {
+  CollectionPreview, CollectionRun, CollectionStatus, Logs, Rule, Source, Offense, OffenseDetail,
+  Policy, Service, Subject, SubjectDetail,
+} from '../api/types'
 import { useAction, useData } from '../api/useData'
 import { Dialog, Feedback, Status, Submit } from '../components/Controls'
 import { PageTitle } from '../components/Layout'
@@ -114,6 +117,161 @@ export function useDetail(changed?: () => void) {
   return { detail, select, show: (id: number) => navigate(id) }
 }
 
+function localDateTime(value: Date) {
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function ManualCollection() {
+  const action = useAction()
+  const [statusRevision, setStatusRevision] = useState(0)
+  const [runRevision, setRunRevision] = useState(0)
+  const [start, setStart] = useState(() => localDateTime(new Date(Date.now() - 24 * 60 * 60 * 1000)))
+  const [end, setEnd] = useState(() => localDateTime(new Date(Date.now() + 5 * 60 * 1000)))
+  const [offenseId, setOffenseId] = useState('')
+  const [preview, setPreview] = useState<CollectionPreview | null>(null)
+  const [selected, setSelected] = useState<number[]>([])
+  const [confirming, setConfirming] = useState(false)
+  const [runId, setRunId] = useState('')
+  const status = useData<CollectionStatus>('/collection/status', statusRevision)
+  const run = useData<CollectionRun>(runId ? `/collection/runs/${runId}` : '/health', runRevision)
+  const currentRun = runId ? run.data : undefined
+
+  useEffect(() => {
+    if (!runId || !currentRun || !['pending', 'running'].includes(currentRun.status)) return
+    const timer = window.setInterval(() => setRunRevision(value => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [runId, currentRun?.status])
+
+  useEffect(() => {
+    if (runId && currentRun && !['pending', 'running'].includes(currentRun.status)) {
+      setStatusRevision(value => value + 1)
+    }
+  }, [runId, currentRun?.status])
+
+  async function loadPreview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    await action.run(async () => {
+      const result = await request<CollectionPreview>('/collection/preview', 'POST', {
+        start: new Date(start).toISOString(),
+        end: new Date(end).toISOString(),
+        ...(offenseId ? { offense_id: Number(offenseId) } : {}),
+      })
+      setPreview(result)
+      setSelected([])
+      setConfirming(false)
+      return `Offense ${result.offenses.length}건을 미리보기 했습니다.`
+    })
+  }
+
+  async function startCollection() {
+    if (!preview || !selected.length) return
+    await action.run(async () => {
+      const result = await request<{ id: string }>('/collection/runs', 'POST', {
+        preview_id: preview.preview_id,
+        offense_ids: selected,
+        confirmed: true,
+      })
+      setRunId(result.id)
+      setRunRevision(value => value + 1)
+      setStatusRevision(value => value + 1)
+      setPreview(null)
+      return `수집 작업 ${result.id}을 시작했습니다.`
+    })
+  }
+
+  const selectedMode = status.data?.mode === 'real' ? 'Real' : 'Mock'
+  const connection = status.data?.connection ?? '확인 중'
+  const completed = currentRun ? Object.values(currentRun.counts).reduce((sum, count) => sum + count, 0) : 0
+  const total = currentRun?.scope.offense_ids.length ?? 0
+
+  return <>
+    <section className="panel mt-5">
+      <div className="panel-title">
+        <h2>QRadar 수동 수집 · {selectedMode}</h2>
+        <span className="badge waiting">{connection}</span>
+      </div>
+      <form className="toolbar" onSubmit={loadPreview}>
+        <label>조회 시작<input aria-label="QRadar 조회 시작" type="datetime-local" value={start}
+          onChange={event => setStart(event.target.value)} required/></label>
+        <label>조회 종료<input aria-label="QRadar 조회 종료" type="datetime-local" value={end}
+          onChange={event => setEnd(event.target.value)} required/></label>
+        <label>Offense ID (선택)<input aria-label="수집 Offense ID" type="number" min="1" max="2147483647"
+          value={offenseId} onChange={event => setOffenseId(event.target.value)}/></label>
+        <button className="btn primary" disabled={action.busy}>
+          {action.busy ? '조회 중…' : 'Offense 미리보기'}
+        </button>
+      </form>
+      <div className="px-5 pb-4">
+        <p>미리보기는 연결 상태를 자동 확인하지 않습니다. 선택 후 별도 승인해야 수집을 시작하며, 수집은 현재 선택된 Mock/Real 모드만 사용합니다.</p>
+        <p>마지막 수집: {status.data?.last_collection_at
+          ? new Date(status.data.last_collection_at).toLocaleString('ko-KR') : '기록 없음'}</p>
+        <Feedback error={action.error} notice={action.notice}/>
+      </div>
+    </section>
+    {currentRun && <section className="panel mt-4" aria-live="polite">
+      <div className="panel-title">
+        <h2>수집 진행 · {currentRun.mode === 'real' ? 'Real' : 'Mock'}</h2>
+        <Status value={currentRun.status === 'completed' ? '완료'
+          : currentRun.status === 'partial' ? '일부 실패'
+            : currentRun.status === 'failed' ? '실패'
+              : currentRun.status === 'running' ? '진행 중' : '대기 중'}/>
+      </div>
+      <div className="px-5 pb-4">
+        <progress className="w-full" max={Math.max(total, 1)} value={completed}/>
+        <p>진행 {completed}/{total} · 성공 {currentRun.counts.success} · 실패 {currentRun.counts.failed}
+          · 중복 {currentRun.counts.duplicate} · 기본 Offense 제외 {currentRun.counts.excluded}
+          · 미분류 {currentRun.counts.unclassified}</p>
+        <p>Trace ID: {currentRun.trace_id}</p>
+        {currentRun.items.filter(item => item.status !== 'success').map(item =>
+          <p className="feedback" key={item.offense_id}>
+            Offense #{item.offense_id} · {item.status} · {item.reason || '사유 없음'} · Trace ID {item.trace_id}
+          </p>)}
+      </div>
+    </section>}
+    {preview && <Dialog title="QRadar Offense 미리보기" close={() => {
+      setPreview(null)
+      setConfirming(false)
+    }}>
+      {!confirming ? <>
+        <p>모드: {preview.mode === 'real' ? 'Real' : 'Mock'} · 미리보기 만료 {new Date(preview.expires_at).toLocaleString('ko-KR')}</p>
+        {preview.truncated && <p className="feedback">설정된 최대 조회 건수에 도달했습니다. 기간을 좁혀 다시 조회하세요.</p>}
+        <Table columns={['선택', 'Offense', '탐지 시간', '룰', '로그소스', '분류', '판정 사유']}>
+          {preview.offenses.map(item => <tr key={item.id}>
+            <td><input aria-label={`Offense ${item.id} 선택`} type="checkbox"
+              checked={selected.includes(item.id)}
+              onChange={event => setSelected(value => event.target.checked
+                ? [...value, item.id] : value.filter(id => id !== item.id))}/></td>
+            <td>#{item.id}</td>
+            <td>{new Date(item.detected_at).toLocaleString('ko-KR')}</td>
+            <td>{item.rules.map((name, index) => `${name} (#${item.rule_ids[index]})`).join(' · ') || '—'}</td>
+            <td>{item.source_ids.join(', ') || '—'}</td>
+            <td><Status value={item.classification}/></td>
+            <td>{item.reason || '—'}</td>
+          </tr>)}
+        </Table>
+        <Feedback error={action.error}/>
+        <div className="flex justify-end gap-2 p-4">
+          <button className="btn" onClick={() => setPreview(null)}>취소</button>
+          <button className="btn primary" disabled={!selected.length || action.busy}
+            onClick={() => setConfirming(true)}>선택 항목 검토 후 승인</button>
+        </div>
+      </> : <>
+        <h2>수집 확인</h2>
+        <p>{preview.mode === 'real' ? 'Real QRadar' : 'Mock QRadar'}에서 다음 Offense {selected.length}건을 다시 조회하고, 기존 분류·대상자 분리 절차로 처리합니다.</p>
+        <p>선택 ID: {selected.join(', ')}</p>
+        <p>원본 로그 조회와 저장이 수행됩니다. 이 요청은 메일 발송을 하지 않습니다.</p>
+        <Feedback error={action.error}/>
+        <div className="flex justify-end gap-2">
+          <button className="btn" disabled={action.busy} onClick={() => setConfirming(false)}>이전</button>
+          <button className="btn primary" disabled={action.busy} onClick={() => void startCollection()}>
+            {action.busy ? '시작 중…' : '명시적으로 승인하고 수집 시작'}
+          </button>
+        </div>
+      </>}
+    </Dialog>}
+  </>
+}
+
 export function Detections() {
   const action = useAction()
   const initial = { service_id: '', policy_id: '', status: '', start: '', end: '', source_id: '', user_id: '', offense_id: '' }
@@ -142,6 +300,7 @@ export function Detections() {
         <Download size={16}/>{action.busy ? '수집 중…' : 'Mock QRadar 탐지 수집'}
       </button></div>
     </PageTitle>
+    <ManualCollection/>
     {scenario && <Dialog title="가상 탐지 생성" close={() => setScenario(false)}>
       <form onSubmit={e => {
         e.preventDefault()

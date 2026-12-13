@@ -125,6 +125,48 @@ export type SubjectDetail = Subject & Logs & {
 export interface HistoryRow { created_at: string; status: string; reason: string }
 export interface Execution { stage: string; query: string; status: string; elapsed_ms: number; count: number }
 export interface Source { id: number; service_id: number | null; name: string; active: boolean; action: string }
+export interface CollectionPreviewOffense {
+  id: number
+  detected_at: string
+  rule_ids: number[]
+  rules: string[]
+  source_ids: number[]
+  classification: string
+  reason: string
+}
+export interface CollectionPreview {
+  preview_id: string
+  mode: 'mock' | 'real'
+  expires_at: string
+  truncated: boolean
+  offenses: CollectionPreviewOffense[]
+}
+export interface CollectionRunItem {
+  offense_id: number
+  status: 'pending' | 'success' | 'failed' | 'duplicate' | 'excluded' | 'unclassified'
+  reason: string
+  trace_id: string
+  created_at: string
+}
+export interface CollectionRun {
+  id: string
+  mode: 'mock' | 'real'
+  status: 'pending' | 'running' | 'completed' | 'partial' | 'failed'
+  scope: { start: string; end: string; offense_ids: number[] }
+  counts: { success: number; failed: number; duplicate: number; excluded: number; unclassified: number }
+  trace_id: string
+  created_at: string
+  started_at: string | null
+  completed_at: string | null
+  reason: string
+  items: CollectionRunItem[]
+}
+export interface CollectionStatus {
+  mode: 'mock' | 'real'
+  connection: string
+  last_collection_at: string | null
+  latest_run: CollectionRun | null
+}
 export interface Condition {
   id: number; rule_id?: number; rule_name?: string; source_id?: number; keyword?: string; reason: string; active: boolean
 }

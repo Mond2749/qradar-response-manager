@@ -212,6 +212,57 @@ class Execution(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CollectionPreview(Base):
+    __tablename__ = "collection_preview"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    mode: Mapped[str]
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    offense_ids: Mapped[list] = mapped_column(JSON)
+    records: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CollectionRun(Base):
+    __tablename__ = "collection_run"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    mode: Mapped[str]
+    status: Mapped[str] = mapped_column(index=True)
+    scope: Mapped[dict] = mapped_column(JSON)
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    trace_id: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(default="", server_default="")
+
+
+class CollectionRunItem(Base):
+    __tablename__ = "collection_run_item"
+    __table_args__ = (UniqueConstraint("run_id", "offense_id", name="uq_collection_run_offense"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("collection_run.id", ondelete="CASCADE"), index=True)
+    offense_id: Mapped[int]
+    status: Mapped[str]
+    reason: Mapped[str] = mapped_column(default="", server_default="")
+    trace_id: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LogRetentionPolicy(Base):
+    __tablename__ = "log_retention_policy"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_log_retention_singleton"),
+        CheckConstraint("retention_days IS NULL OR retention_days > 0", name="ck_log_retention_days"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    retention_days: Mapped[int | None]
+    automatic_deletion: Mapped[bool] = mapped_column(default=False, server_default="false")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class DemoVersion(Base):
     __tablename__ = "demo_version"
     id: Mapped[int] = mapped_column(primary_key=True)
