@@ -1,26 +1,34 @@
-# STEP 4 수동 QRadar 수집 인수인계
+# STEP 4-1/5 소명 관리 및 자료 미리보기 인수인계
 
 ## 현재 상태
 
-작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4의 QRadar Offense 미리보기·명시적 승인·수동 수집 파이프라인을 구현했다. 기존 수집·분류·AQL·대상자 분리와 소명 상태 및 이력을 재사용한다.
+작업 브랜치는 `feature/v0.2.0`이며 시작 기준 `fd650da16ccb3f37e049e1c09ac7e3ca0b4c9fa9`와 `v0.1.0-final` 태그를 보존했다. STEP 4 수동 QRadar 수집, STEP 4-1 날짜·이력 검색, STEP 5 템플릿·미리보기 구현이 완료됐다. STEP 4와 STEP 4-1은 각각 `9e23bcb`, `9d43936` 커밋이며, STEP 5 변경은 현재 별도 커밋 대상이다.
 
-- 검증: Backend Pytest **75 passed**, 기본 브라우저 **4 passed**, 업무 흐름 브라우저 **9 passed**, TypeScript 검사와 Production Build 통과.
-- 마이그레이션: Alembic 단일 head `4f52c9a381d0`, PostgreSQL 오프라인 SQL 렌더링 통과. 운영 DB에 적용하지 않았다.
-- Real Client: `httpx.MockTransport` 기반 가상 응답으로만 시험. 실제 QRadar와 메일 연결은 하지 않았다.
-- 기존 오프라인 패키지: 이전 v0.1.0 산출물 그대로이며 STEP 4 변경을 포함하지 않는다. 패키지 재생성은 후속 개발 완료 뒤 진행한다.
-- Git: 변경은 미커밋 상태다. 커밋, 태그 변경, Push는 수행하지 않았다.
+- 검증: Backend Pytest **76 passed**, 기본 브라우저 **4 passed**, 업무 흐름 브라우저 **11 passed**, TypeScript 검사, Production Build, `compileall`, Alembic 단일 head와 오프라인 SQL 렌더링 통과.
+- 마이그레이션: 현재 Alembic head는 `47b8c2f0e5a1`이다. 격리 테스트에서 마이그레이션을 확인했으며 실제 운영 PostgreSQL에는 적용하지 않았다.
+- QRadar/메일: Real QRadar Client는 `httpx.MockTransport` 응답으로 검증했다. 실제 QRadar, SMTP Relay, Mailpit에는 연결하지 않았고 메일도 발송하지 않았다.
+- 패키지: 기존 v0.1.0 패키지는 보존했으며 STEP 4, 4-1, 5를 포함하지 않는다. 요청 범위에 따라 새 패키지는 아직 만들지 않았다.
+- Git: 기존 두 구현 커밋과 태그를 보존한다. STEP 5는 미커밋 상태이며 추가 승인 없이 Push하지 않는다.
 
 ## 수집 방법과 로그 위치
 
-**탐지 현황 → QRadar 수동 수집**에서 기간과 선택적 Offense ID를 입력해 미리보기한다. 대상 분류와 범위를 검토하고 별도 승인해야 수집이 시작된다. 작업 상태와 결과별 Trace ID는 화면에서 확인한다. 자동 수집은 없고, 실패 시 Real에서 Mock으로 대체하지 않는다. 이메일·Excel 생성, 승인·발송 기능은 범위 밖이다.
+**탐지 현황 → QRadar 수동 수집**에서 기간과 선택적 Offense ID를 입력해 미리보기한다. 대상 분류와 범위를 검토하고 별도 승인해야 수집이 시작된다. 작업 상태와 결과별 Trace ID는 화면에서 확인한다. 자동 수집은 없고, 실패 시 Real에서 Mock으로 대체하지 않는다.
+
+**소명자료 템플릿**에서 메일·요약·Excel 템플릿을 공통/시스템/정책 범위로 관리하고 버전 이력을 확인한다. 소명 건 편집 화면의 미리보기는 유효한 현재 수신자 매핑과 대상자 전용 로그를 재검증한다. 메일 HTML 미리보기 및 XLSX 다운로드는 생성하지만 실제 메일은 전송하지 않는다. 제목에는 `{{case_id}}`를 사용할 수 있다.
+
+소명 날짜 검색은 KST 기준이다. 탐지일, 실제 요청일, 완료일 및 상태 변경일은 서로 다른 의미로 조회한다. `requested_at`은 nullable이며 실제 발송 요청을 구현하기 전까지 채우지 않는다. 과거 완료/상태 이력이 없는 경우 날짜를 추정하지 않는다.
+
+메일 경계: 운영은 내부망·폐쇄망이며 인터넷 직접 연결을 허용하지 않는다. Graph/Outlook API, Microsoft 365 OAuth 및 메일함 접근은 제외한다. STEP 6에서 기존 SMTP Relay 설정(Host, Port, 인증 방식, TLS, From, CC, BCC, Reply-To), 승인·발송 이력을 구현할 계획이다. 개발 검증은 Mock/Mailpit으로 한정하고, 사용자는 Outlook에서 회신을 수동 확인한다.
 
 실행 데이터 경로의 `logs\collection.log`, `logs\aql.log`, `logs\error.log`를 같은 Trace ID로 확인한다. 기본 Windows Portable 경로는 실행 폴더의 `data\logs`; `portable.json`의 `data_root`를 변경했으면 해당 폴더 아래 `logs`다. 자세한 진단 ZIP 생성 및 반출 주의는 [장애 대응 안내](TROUBLESHOOTING.md)를 따른다.
 
 ## 다음 작업 및 미검증 사항
 
-1. 승인된 시험 환경의 QRadar 버전·권한·필드명·시간대·기본 Notification/Offense 예외 기준을 확인한다.
-2. 전용 격리 DB에서 Real 수동 Offense 수집, Ariel AQL 필드 매핑, 결과 건수·시간 제한 및 검색 취소·정리를 시험한다. 정책 위반 또는 민감정보 노출이 있으면 진행을 중단한다.
-3. 실제 운영 데이터 격리·보존 정책 결정 후 메일/Excel 미리보기(STEP 5)를 별도 범위로 개발한다. 배포 패키지는 추가 개발 완료 뒤 최신 소스 기준으로 재생성하고 해시를 검증한다.
+1. STEP 5 변경을 다시 검토·검증하고 별도 커밋한다. 이후 승인 없이 Push하거나 기존 태그를 변경하지 않는다.
+2. 승인된 환경에서 QRadar 버전·권한·필드명·시간대·기본 Notification/Offense 예외 기준 및 Ariel AQL 호환성을 확인한다. 실제 연결 전까지 운영 호환성은 미검증이다.
+3. 실제 업무 메일/Excel 양식, 정책별 집계 기준, SMTP Relay 설정 및 승인 역할을 담당자와 확정한다. 실제 데이터는 저장소·테스트 fixture에 넣지 않는다.
+4. STEP 6은 Mock/Mailpit으로 개발하고 승인·변경 무효화·중복 요청·전송 결과 불명 처리와 발송본 보존을 검증한다. 실제 SMTP 접속/전송은 승인된 환경에서만 한다.
+5. 추가 개발 완료 후 오프라인 패키지를 최신 소스로 재생성하고 테스트·파일 목록·SHA256을 검증한다. 기존 v0.1.0 산출물은 덮어쓰지 않는다.
 
 운영 QRadar 호환성, 실제 PostgreSQL 운영 DB 마이그레이션, Windows VDI 정책과 실제 장애 환경은 확인하지 않았다.
 
@@ -95,7 +103,7 @@ Invoke-RestMethod http://127.0.0.1:5173/api/v1/integration/settings |
 
 **당시에는 STEP 3-2에서 실제 Offense 수집 파이프라인을 연결할 계획이었다.** 해당 파이프라인은 현재 STEP 4에서 구현했으나 운영 환경 확인은 남아 있다.
 
-소명 메일·Excel 생성과 승인·발송은 구현 범위 밖이며 미완료다.
+이 기록 작성 당시 STEP 5는 미착수였다. 현재는 템플릿·미리보기·대상자별 XLSX를 구현했으며 STEP 6의 검토 승인과 SMTP Relay 발송은 여전히 미완료다.
 
 ## 폐쇄망 장애 진단
 

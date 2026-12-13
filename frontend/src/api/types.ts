@@ -126,6 +126,35 @@ export type SubjectDetail = Subject & Logs & {
   response_text: string
   exclusion_reason: string
 }
+export type TemplateKind = 'mail' | 'summary' | 'excel'
+export interface TemplateColumn { label: string; variable: string }
+export interface DocumentTemplate {
+  id: number
+  kind: TemplateKind
+  name: string
+  service_id: number | null
+  policy_id: number | null
+  subject_template: string
+  body_template: string
+  columns: TemplateColumn[]
+  active: boolean
+  version: number
+  created_at: string
+  updated_at: string
+}
+export interface TemplateRevision {
+  version: number
+  snapshot: Omit<DocumentTemplate, 'id' | 'created_at' | 'updated_at'>
+  created_at: string
+}
+export interface MaterialsPreview {
+  subject_id: number
+  recipient: string
+  email: { template: string; version: number; subject: string; body_html: string }
+  summary: { template: string; version: number; text: string }
+  excel: { template: string; version: number; headers: string[]; rows: unknown[][]; row_count: number; truncated: boolean }
+  generated_at: string
+}
 export interface HistoryRow { created_at: string; status: string; reason: string }
 export interface Execution { stage: string; query: string; status: string; elapsed_ms: number; count: number }
 export interface Source { id: number; service_id: number | null; name: string; active: boolean; action: string }

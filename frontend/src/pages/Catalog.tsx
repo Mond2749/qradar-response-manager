@@ -76,9 +76,10 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
       <input name="fields" value={fields} onChange={e => setFields(e.target.value)} /></label>
     <label className="span-all">집계 조건 · JSON 객체 (설정만 저장)
       <input name="aggregation" defaultValue={JSON.stringify(policy?.aggregation ?? {})} /></label>
-    <label>메일 템플릿 참조<input name="mail_template" defaultValue={policy?.mail_template ?? ''} placeholder="미지정" /></label>
-    <label>요약 템플릿 참조<input name="summary_template" defaultValue={policy?.summary_template ?? ''} /></label>
-    <label>Excel 템플릿 참조<input name="excel_template" defaultValue={policy?.excel_template ?? ''} placeholder="미지정" /></label>
+    <p className="span-all unit">메일·요약·Excel 템플릿은 각 템플릿 관리 화면에서 시스템 또는 정책 단위로 연결합니다.</p>
+    <input type="hidden" name="mail_template" value={policy?.mail_template ?? ''}/>
+    <input type="hidden" name="summary_template" value={policy?.summary_template ?? ''}/>
+    <input type="hidden" name="excel_template" value={policy?.excel_template ?? ''}/>
   </>
 }
 

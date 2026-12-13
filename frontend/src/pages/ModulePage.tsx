@@ -8,6 +8,7 @@ import { Rules } from './Rules'
 import { Responses, ResponseHistory } from './Responses'
 import { Detections } from './Detections'
 import { Employees } from './Employees'
+import { Templates } from './Templates'
 import '../modules.css'
 import type { MenuItem } from '../navigation'
 
@@ -27,6 +28,9 @@ export function ModulePage({ item }: { item: MenuItem }) {
     case '/detections': return <Detections/>
     case '/responses': return <Responses/>
     case '/history': return <ResponseHistory/>
+    case '/templates/mail': return <Templates kind="mail"/>
+    case '/templates/summary': return <Templates kind="summary"/>
+    case '/templates/excel': return <Templates kind="excel"/>
   }
   return (
     <>

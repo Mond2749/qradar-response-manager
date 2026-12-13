@@ -8,15 +8,25 @@ IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과
 
 **STEP 4**에서는 탐지 현황에서 QRadar Offense를 미리 보고 명시적으로 승인한 뒤 수집하는 공통 파이프라인을 구현했다. Mock과 Real은 기존 분류·정책별 대상자 식별 및 AQL 로그 수집 흐름을 사용하고, 작업 결과와 Trace ID를 기록한다. Real 경로는 합성 HTTP 응답으로만 검증했으며 운영 QRadar 호환성은 확인하지 않았다.
 
+**STEP 4-1**에서는 소명 목록과 이력에 KST 날짜 범위, 빠른 기간, 복합 검색, 정렬을 추가했다. 탐지일, 실제 요청일, 완료일 및 상태 변경일을 구분하며, 과거 이력이 없는 날짜는 복원하거나 만들어내지 않는다. 메일 발송이 구현되기 전까지 소명 요청일은 비어 있다.
+
+**STEP 5**에서는 메일·요약·Excel 템플릿의 버전 관리와 공통/시스템/정책 매핑, 대상자별 미리보기 및 XLSX 다운로드를 제공한다. 대상자 매핑과 로그 연결을 매번 확인하고 메일 HTML과 Excel 수식 입력을 안전하게 처리한다. 메일 내용은 미리보기만 제공하며 발송하지 않는다.
+
 Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
 
-> **현재 범위:** 실제 수집은 담당자가 탐지 현황에서 미리보기와 명시적 확인을 거쳐 수동 실행해야 한다. 자동 수집은 없다. 실제 QRadar 접속과 메일 발송은 검증하거나 수행하지 않았다. 메일 템플릿, 대상자별 Excel 생성, 승인 및 발송 기능도 미완료다. STEP 4 이전에 검증한 오프라인 패키지에는 이번 STEP 4 변경이 포함되어 있지 않다.
+> **현재 범위:** 실제 수집은 담당자가 미리보기와 명시적 확인을 거쳐 수동 실행해야 한다. 자동 수집은 없다. 실제 QRadar 접속과 메일 발송은 수행하지 않았다. 템플릿과 대상자별 미리보기는 구현했지만 승인·발송은 STEP 6 범위다. STEP 4 전 단계에서 검증한 오프라인 패키지에는 STEP 4 이후 코드가 포함되지 않았다.
 
 ### 소명 진행 관리
 
 [대시보드](http://127.0.0.1:5173/)에서 전체 기간의 소명 통계를 누르면 [소명 처리](http://127.0.0.1:5173/responses) 목록에 해당 조건이 적용된다. 대상자나 상태를 눌러 변경할 상태와 사유, 소명 내용, 검토 의견을 저장한다. 완료 건은 **재오픈 → 소명 저장**으로 다시 진행한다. 체크박스를 선택하면 여러 건의 상태를 한 번에 변경할 수 있다. [소명 이력](http://127.0.0.1:5173/history)에서 변경 기록을 확인한다.
 
-소명 진행 상태는 메일이나 QRadar에 영향을 주지 않는다. 기존 DB 사용 시 [진행 상태 마이그레이션](backend/migrations/versions/9f72d43c315a_subject_progress.py)을 적용한다. Compose는 시작할 때 자동 적용한다. 집계 기준과 API는 [STEP 3 안내](docs/STEP3.md#progress)에 정리했다.
+소명 진행 상태는 QRadar에 영향을 주지 않는다. 현재 메일 발송 기능은 없으며 실제 요청일은 임의 기록하지 않는다. 기존 DB는 Compose 시작 시 Alembic 마이그레이션을 적용한다. 진행 상태의 원칙은 [STEP 3 안내](docs/STEP3.md#progress)에, 날짜 검색과 보존 규칙은 [로드맵](docs/ROADMAP.md)에 정리했다.
+
+### 내부망 메일 및 네트워크 경계
+
+운영은 내부망·폐쇄망을 전제로 하며 애플리케이션의 인터넷 직접 연결을 허용하지 않는다. Microsoft Graph, Outlook API, Microsoft 365 OAuth 및 메일함 접근은 범위에서 제외한다. STEP 6에서 기존 사내 SMTP Relay를 연결할 때 Host, Port, 인증 방식, TLS, From, CC, BCC, Reply-To를 설정할 계획이다. 개발 시에는 Mock과 Mailpit만 사용한다. 대상자는 기존 Outlook에서 회신하고 담당자가 Outlook에서 확인한 뒤 플랫폼에서 상태와 검토 결과를 직접 등록한다. 자동 회신 수집은 없다.
+
+메일 제목에는 템플릿 변수 `{{case_id}}`를 사용할 수 있다. 현재 미리보기 식별자는 `QRM-{offense_id}-{subject_id}` 형식이다. 웹 글꼴과 정적 자산은 패키지에 포함되며 외부 CDN, 폰트, JavaScript 및 API를 사용하지 않는다.
 
 ## STEP 3 시연 순서
 
@@ -123,22 +133,22 @@ npm.cmd --prefix frontend run test:workflow
 - `test:workflow`는 별도 로컬 포트 18131, 18132와 메모리 DB를 사용한다. 임직원 명단 교체와 정책 편집은 시연 DB에 영향을 주지 않는다.
 - 대시보드는 DB의 소명 통계와 탐지 목록을 사용한다. 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
 - `npm.cmd --prefix frontend run test:postgres`는 **실행 중인 Mock Compose DB에 시연 데이터를 추가**한다. 시스템 가상 별빛포털, 로그소스 9601, 룰 9651, 정책 및 Offense 960001을 웹에서 등록한다. 재시작 후 등록을 생략하려면 PowerShell에서 `$env:VERIFY_ONLY='1'`을 지정하고 같은 명령을 실행한다. 검증 후 `Remove-Item Env:VERIFY_ONLY`로 해제한다.
-- STEP 4 소스 검증: Backend Pytest 75개, 기본 브라우저 4개, 업무 흐름 브라우저 9개 통과. TypeScript 검사와 Production Build 통과. Alembic 단일 head 및 오프라인 SQL 렌더링 통과. 브라우저·DB 동작 테스트는 격리된 테스트 DB를 사용했다. 실제 PostgreSQL 운영 마이그레이션과 QRadar는 검증하지 않았다. 상세는 [인수인계](docs/HANDOVER.md)를 참고한다.
+- STEP 4-1/5 검증: Backend Pytest 76개, 기본 브라우저 4개, 업무 흐름 브라우저 11개 통과. TypeScript 검사와 Production Build, `compileall`, Alembic 단일 head 및 오프라인 SQL 렌더링 통과. 테스트는 격리된 Mock/SQLite 환경을 사용했다. 실제 PostgreSQL 운영 마이그레이션, QRadar, SMTP Relay 및 Mailpit은 검증하지 않았다. 상세는 [인수인계](docs/HANDOVER.md)를 참고한다.
 - 주요 코드는 `backend/app/api/v1`, `backend/app/core`, `frontend/src/components`, `frontend/src/pages`에 있다. 메뉴와 경로는 `frontend/src/navigation.ts`에서 관리한다.
 
-## 후속 작업 · 소명자료 미리보기
+## 소명자료 미리보기 · STEP 5
 
-가상 탐지 건을 열고 대상자 두 명을 번갈아 선택한다. 각 대상자의 수신자, 요약표가 포함된 메일 본문, Excel 상세 행을 웹에서 확인한다. 두 미리보기가 같은 대상자의 로그에서 생성되었는지 확인하고, 매핑에 실패한 건의 사유도 볼 수 있어야 한다.
+템플릿 메뉴에서 메일·요약·Excel 템플릿을 공통, 시스템별 또는 정책별로 관리하고 버전 이력을 확인한다. 수집 완료된 소명 건에서 유효한 수신자 매핑과 대상자 전용 로그를 재검증한 후 메일 제목·본문, 요약, Excel 미리보기를 확인하고 XLSX를 다운로드할 수 있다. 제목 식별자는 `{{case_id}}`를 사용한다.
 
-시연에서는 Mock QRadar와 합성 데이터만 사용한다. 메일을 발송하지 않으며 실제 환경에 연결하지 않는다. 임시 양식과 예시 값은 화면에서 시연용으로 표시한다. 시연 순서와 판정 기준은 [로드맵](docs/ROADMAP.md)에 정리했다.
+현재 메일은 미리보기만 지원하며 수정 초안, 승인, 발송은 구현하지 않았다. 시연과 테스트는 Mock QRadar 및 합성 데이터만 사용하고 실제 QRadar·SMTP에 연결하지 않는다. 실제 업무 양식과 집계 기준은 확정 전까지 미정이며, 격리와 출력 대조 기준은 [로드맵](docs/ROADMAP.md)에 정리했다.
 
-## 전체 업무 흐름
+## 후속 업무 흐름 · STEP 6
 
 1. 탐지 이벤트를 수집하고 QRadar 룰을 서비스와 정책에 연결한다.
 2. 정책의 AQL과 필드 설정으로 원본 로그를 조회하고 대상자별로 분리한다.
-3. 임직원 명단에서 이메일을 매핑하고 대상자별 요약과 Excel 상세자료를 만든다.
-4. 메일 템플릿에 요약표를 삽입하고 담당자가 수신자, 본문, 첨부자료를 검토하고 수정한다.
-5. 검증과 명시적 승인을 거친 발송본을 전송하고 발송 및 소명 이력을 보존한다.
+3. 현재 구현된 템플릿으로 대상자별 메일·요약 미리보기와 Excel 자료를 만든다.
+4. 후속 단계에서 담당자가 초안을 검토하고, 승인된 버전만 내부 SMTP Relay로 전송한다.
+5. 발송 당시 내용과 파일, 처리 결과 및 소명 이력을 보존한다. 이 단계에서는 Outlook 회신을 수동 확인하며 메일함을 자동 조회하지 않는다.
 
 ## 문서 안내
 
@@ -146,6 +156,8 @@ npm.cmd --prefix frontend run test:workflow
 | --- | --- |
 | [작업 지침](AGENTS.md) | 작업 범위, 가상 데이터 원칙, 검증과 Git 규칙 |
 | [요구사항](docs/REQUIREMENTS.md) | 기능별 수용 기준과 결정이 필요한 업무 규칙 |
+| [인수인계](docs/HANDOVER.md) | 현재 구현, 검증 결과, 미검증 항목과 다음 작업 |
+| [QRadar 연동 안내](docs/QRADAR_INTEGRATION.md) | 수동 수집 경계와 승인된 현장 시험 절차 |
 | [아키텍처](docs/ARCHITECTURE.md) | Mock 경계, 데이터 흐름, 검증과 승인 절차 |
 | [로드맵](docs/ROADMAP.md) | 첫 시연 시나리오, 단계별 산출물과 완료 조건 |
 | [데이터베이스 설계](docs/DATABASE_DESIGN.md) | 개념 모델, 관계, 무결성 제약과 발송 기록 |

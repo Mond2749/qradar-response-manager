@@ -264,6 +264,36 @@ class LogRetentionPolicy(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class DocumentTemplate(Base):
+    __tablename__ = "document_template"
+    __table_args__ = (
+        CheckConstraint("kind IN ('mail', 'summary', 'excel')", name="ck_document_template_kind"),
+        CheckConstraint("policy_id IS NULL OR service_id IS NOT NULL", name="ck_document_template_policy_scope"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(index=True)
+    name: Mapped[str]
+    service_id: Mapped[int | None] = mapped_column(ForeignKey("service.id"))
+    policy_id: Mapped[int | None] = mapped_column(ForeignKey("policy.id"))
+    subject_template: Mapped[str] = mapped_column(default="", server_default="")
+    body_template: Mapped[str] = mapped_column(default="", server_default="")
+    columns: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(default=True, server_default="true", index=True)
+    version: Mapped[int] = mapped_column(default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class TemplateRevision(Base):
+    __tablename__ = "document_template_revision"
+    __table_args__ = (UniqueConstraint("template_id", "version", name="uq_template_revision_version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("document_template.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int]
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class DemoVersion(Base):
     __tablename__ = "demo_version"
     id: Mapped[int] = mapped_column(primary_key=True)

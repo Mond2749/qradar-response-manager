@@ -3,6 +3,7 @@ import { request } from '../api/client'
 import { progressStates, type Progress, type ProgressRecord, type Subject, type SubjectDetail } from '../api/types'
 import { useAction, useData } from '../api/useData'
 import { Dialog, Feedback, Submit } from './Controls'
+import { SubjectMaterials } from '../pages/Templates'
 
 export const kst = (value: string) => new Date(value).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' })
 
@@ -67,6 +68,7 @@ export function CaseEditor({row, saved}: {row: SubjectDetail; saved: () => void}
       <Feedback error={action.error} notice={action.notice}/>
       <Submit busy={action.busy} label="소명 저장"/>
     </form>
+    <SubjectMaterials subjectId={row.id}/>
     <Feedback error={history.error}/>
     <details className="case-history"><summary>상태 변경 이력 {history.data?.length ?? 0}건</summary>
       {history.data?.map(h => <article className="history-item" key={h.id}>

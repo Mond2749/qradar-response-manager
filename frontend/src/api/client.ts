@@ -24,3 +24,22 @@ export async function checkHealth(signal: AbortSignal) {
   const data = await request('/health', 'GET', undefined, signal)
   return typeof data === 'object' && data !== null && 'status' in data && data.status === 'ok'
 }
+
+export async function downloadFile(path: string, filename: string) {
+  const response = await fetch(baseUrl + path, {cache:'no-store', signal:AbortSignal.timeout(30000)}).catch(error => {
+    window.dispatchEvent(new Event('qrm-fetch-error'))
+    throw error
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(error?.detail || `파일 요청 실패 (${response.status})`)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}

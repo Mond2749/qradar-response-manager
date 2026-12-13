@@ -84,3 +84,10 @@
 .case-log td:nth-last-child(-n+2) { min-width: 145px; max-width: 260px; padding-block: 12px; }
 .batch-preview { max-height: 215px; overflow: auto; }
 .batch-preview li { display:flex; justify-content:space-between; gap:12px; padding:7px 0; }
+.subject-materials { display: grid; gap: 12px; padding: 16px; border-top: 1px solid var(--line); }
+.subject-materials iframe { width: 100%; min-height: 180px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.subject-materials pre { padding: 12px; border-radius: 8px; background: var(--faint); }
+.subject-materials .table-scroll { overflow: auto; max-width: 100%; }
+.module .template-variables { display: grid; gap: 10px; }
+.module .template-versions { margin-top: 10px; min-width: 250px; }
+.module .template-versions pre { max-height: 220px; overflow: auto; background: var(--faint); padding: 10px; }
