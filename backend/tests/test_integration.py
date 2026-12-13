@@ -231,3 +231,24 @@ async def test_single_real_search_and_ip_binding(application, api):
     for invalid in ("invalid", "fe80::1%zone", "", 1):
         with pytest.raises(QueryError):
             render(policy, {**event, "source_ip": invalid}, [1], "logs")
+
+
+async def test_preflight_is_limited_to_configured_real_qradar(application, api, monkeypatch):
+    preflight = PATH + "preflight"
+    unconfigured = await api.post(preflight, json={"address": "https://unapproved.example.invalid"})
+    assert unconfigured.status_code == 409
+
+    await configure(api)
+    calls = []
+
+    def check(address, options):
+        calls.append((address, options.base_url))
+        return {"TCP 443": "연결 성공", "HTTPS 인증서": "검증 성공"}
+
+    monkeypatch.setattr("app.api.v1.integration.check_https", check)
+    unapproved = await api.post(preflight, json={"address": "https://other.example.invalid"})
+    assert unapproved.status_code == 409 and not calls
+
+    approved = await api.post(preflight, json={"address": REAL["base_url"]})
+    assert approved.status_code == 200 and approved.json()["HTTPS 인증서"] == "검증 성공"
+    assert calls == [(REAL["base_url"], REAL["base_url"])]

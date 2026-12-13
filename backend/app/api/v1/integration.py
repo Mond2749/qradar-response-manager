@@ -3,7 +3,7 @@ import ssl
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -197,7 +197,16 @@ def preflight(data: Preflight, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     state = request.app.state
     if data.address.strip():
-        results = check_https(data.address.strip(), state.connection)
+        if state.connection.mode != "real" or not state.connection.base_url:
+            raise HTTPException(409, "Real 모드에서 QRadar Console 주소를 먼저 설정하세요.")
+        address = data.address.strip()
+        try:
+            requested = Options(base_url=address if "://" in address else "https://" + address).base_url
+        except ValidationError:
+            raise HTTPException(422, "HTTPS QRadar Console 주소를 확인하세요.") from None
+        if requested != state.connection.base_url:
+            raise HTTPException(409, "저장된 QRadar Console 주소만 점검할 수 있습니다.")
+        results = check_https(state.connection.base_url, state.connection)
         state.last_checks.update({"TCP 443":results.get("TCP 443","미확인"),
                                   "HTTPS 인증서":results.get("HTTPS 인증서","미확인")})
         return results

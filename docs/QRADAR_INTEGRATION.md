@@ -16,7 +16,7 @@
 
 브라우저 API 흐름은 `POST /api/v1/collection/preview` → 사용자가 선택 및 확인 → `POST /api/v1/collection/runs` 순서다. 작업은 `GET /api/v1/collection/runs/{id}`로 조회한다. Preview는 10분 뒤 만료되고 한 번만 사용할 수 있으며, 조회 범위·분류·모드가 달라지면 작업을 거부한다.
 
-Windows Portable 기본 접속 주소는 [127.0.0.1:8000](http://127.0.0.1:8000/integrations)이다. 아래 개발 환경의 5173 주소는 Portable 웹 포트로 대체한다. 사설 CA는 설정 화면 또는 데이터 경로의 config/ca.pem에 지정한다. API 연동 설정의 **VDI 사전 점검**에서 로컬 환경과 TCP·인증서 점검을 각각 실행할 수 있다. 사전 통신 점검은 직접 연결을 사용하고 토큰을 전송하지 않는다. Docker 전용 명령은 Windows 직접 실행 시 생략한다.
+Windows Portable 기본 접속 주소는 [127.0.0.1:8000](http://127.0.0.1:8000/integrations)이다. 아래 개발 환경의 5173 주소는 Portable 웹 포트로 대체한다. 사설 CA는 설정 화면 또는 데이터 경로의 config/ca.pem에 지정한다. API 연동 설정의 **VDI 사전 점검**에서 로컬 환경과 TCP·인증서 점검을 각각 실행할 수 있다. QRadar 네트워크 점검은 Real 모드에서 저장된 Console 주소와 정확히 일치하는 대상에만 허용하며, 임의 주소는 거부한다. 점검 요청에는 토큰을 전송하지 않는다. Docker 전용 명령은 Windows 직접 실행 시 생략한다.
 
 ## 1. 사전 준비
 

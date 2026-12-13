@@ -133,14 +133,13 @@ function Diagnostics({ options }: { options: Options }) {
   </section>
 }
 
-function Preflight() {
-  const [address, setAddress] = useState('')
+function Preflight({ options }: { options: Options }) {
   const [rows, setRows] = useState<Record<string,string>>({})
   const action = useAction()
-  function run(host = '') {
+  function run(host?: string) {
     setRows({})
     void action.run(async () => {
-      setRows(await request<Record<string,string>>('/integration/preflight', 'POST', {address:host}))
+      setRows(await request<Record<string,string>>('/integration/preflight', 'POST', {address:host ?? ''}))
       return ''
     })
   }
@@ -148,13 +147,10 @@ function Preflight() {
     <h2>VDI 사전 점검</h2>
     <p>백엔드 실행 환경을 확인합니다. Docker에서는 호스트와 컨테이너의 환경이 다릅니다.</p>
     <button className="btn justify-self-start" disabled={action.busy} onClick={() => run()}>로컬 환경 점검</button>
-    <label>QRadar 호스트 · HTTPS 443
-      <input value={address} placeholder="console.example.invalid" autoComplete="off"
-        onChange={e => {setAddress(e.target.value); setRows({})}}/>
-    </label>
-    <p>직접 연결 · 프록시 미사용. 아래 버튼을 누르면 토큰 없이 TCP 연결과 인증서 검증을 시도합니다. 사용자 CA는 설정 적용 후 사용합니다.</p>
-    <button className="btn justify-self-start" disabled={!address.trim() || action.busy}
-      onClick={() => run(address.trim())}>TCP 및 인증서 점검</button>
+    <p>저장된 QRadar Console 주소에만 직접 연결합니다. Real 모드와 SSL 검증을 확인한 후 토큰 없이 TCP 및 인증서를 점검합니다.</p>
+    <button className="btn justify-self-start"
+      disabled={options.mode !== 'real' || !options.base_url || action.busy}
+      onClick={() => run(options.base_url)}>TCP 및 인증서 점검</button>
     <Feedback error={action.error}/>
     {action.busy && <p>점검 중…</p>}
     {Object.keys(rows).length > 0 && <dl>{Object.entries(rows).map(([name,value]) =>
@@ -226,7 +222,7 @@ function Console({ initial }: {initial: Options}) {
         <div className="feedback flex gap-2 items-center mb-4"><ShieldCheck size={18}/>응답 본문은 저장하지 않습니다. 진단 로그에 상태와 건수만 남깁니다. 선택 등록한 룰과 로그소스는 로컬 DB에 남습니다.</div>
         {dirty ? <section className="panel connection">설정을 적용한 뒤 테스트하세요.</section> :
           <Diagnostics key={action.revision} options={options}/>}
-        <Preflight/>
+        <Preflight options={options}/>
       </div>
     </div>
   </div>
