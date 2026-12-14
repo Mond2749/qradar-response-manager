@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import { request } from '../api/client'
 import type { Service, Policy, Source, Rule } from '../api/types'
@@ -11,14 +11,16 @@ const period = "START '{{start_time}}' STOP '{{end_time}}'"
 const events = "SELECT * FROM events WHERE INOFFENSE({{offense_id}}) " + period
 const userQuery = `SELECT * FROM events WHERE logsourceid IN ({{logsource_ids}}) AND "user_id" = '{{user_id}}' ` + period
 
-function PolicyFields({ policy, services }: { policy?: Policy; services: Service[] }) {
+function PolicyFields({ policy, services, children }: { policy?: Policy; services: Service[]; children: ReactNode }) {
   const [system, setSystem] = useState(policy?.service_id)
   const [mode, setMode] = useState(policy?.identity_mode ?? 'events')
   const [query, setQuery] = useState(policy?.aql || events)
   const [summaryFields, setSummaryFields] = useState(policy?.summary_fields.join(', ') ?? '')
   const [fields, setFields] = useState(policy?.fields.join(', ') ?? 'marker, action')
-  const sources = useData<Source[]>('/log-sources')
-  const rules = useData<Rule[]>('/rules')
+  const [revision,retry] = useState(0)
+  const sources = useData<Source[]>('/log-sources',revision)
+  const rules = useData<Rule[]>('/rules',revision)
+  const ready = !!(sources.data && rules.data)
   return <>
     <label>시스템<select name="service_id" required value={system ?? ''} onChange={e => setSystem(Number(e.target.value))}>
       <option value="">시스템 선택</option>
@@ -45,8 +47,7 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
     <label className="span-all">자동 매핑 키워드 · 쉼표로 구분
       <input name="keywords" defaultValue={policy?.keywords.join(', ')} placeholder="룰 이름에 포함된 단어 중 하나와 일치" />
     </label>
-    <Feedback error={sources.error || rules.error}/>
-    <input type="hidden" name="loaded" value={sources.data && rules.data ? 'yes' : 'no'}/>
+    <input type="hidden" name="loaded" value={ready ? 'yes' : 'no'}/>
     <label>연결 로그소스 · 복수 선택
       {sources.data && <select multiple name="source_ids" key={system} defaultValue={policy?.source_ids.map(String)}>
         {sources.data.filter(s => s.service_id === system).map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
@@ -85,7 +86,8 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
     <label>타임아웃 (초)<input name="timeout" type="number" required min="1" max="120" defaultValue={policy?.timeout ?? 15}/></label>
     <label className="span-all">Raw · 원본 로그 추출 AQL
       <textarea required name="aql" rows={4} value={query} onChange={e => setQuery(e.target.value)}/></label>
-    <label className="span-all">Summary AQL · Mock 사용자별 건수
+    <label>회신 기한 일수 · 0 미설정<input name="deadline_days" type="number" min="0" max="3650" defaultValue={policy?.deadline_days ?? 0}/></label>
+    <label className="span-all">Summary AQL · 대상자별 동적 집계
       <textarea name="summary_aql" rows={3} defaultValue={policy?.summary_aql}
         placeholder={'SELECT user_id, COUNT(*) AS total FROM events WHERE INOFFENSE({{offense_id}}) GROUP BY user_id ' + period}/></label>
     <label className="span-all">Summary 필드 · 쉼표로 구분
@@ -94,11 +96,17 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
     <label className="span-all">추출 필드 · 쉼표로 구분
       <input name="fields" value={fields} onChange={e => setFields(e.target.value)} /></label>
     <label className="span-all">집계 조건 · JSON 객체 (설정만 저장)
+      <small>raw_schema · summary_schema 배열에서 key, label, format(text/number/kst), required를 설정합니다. 배열 순서가 요약 출력 순서입니다.</small>
       <input name="aggregation" defaultValue={JSON.stringify(policy?.aggregation ?? {})} /></label>
     <p className="span-all unit">메일·요약·Excel 템플릿은 각 템플릿 관리 화면에서 시스템 또는 정책 단위로 연결합니다.</p>
     <input type="hidden" name="mail_template" value={policy?.mail_template ?? ''}/>
     <input type="hidden" name="summary_template" value={policy?.summary_template ?? ''}/>
     <input type="hidden" name="excel_template" value={policy?.excel_template ?? ''}/>
+    {!ready && (sources.error || rules.error ? <div className="span-all">
+      <Feedback error={sources.error || rules.error}/>
+      <button type="button" className="btn" onClick={()=>retry(v=>v+1)}>룰과 로그소스 다시 불러오기</button>
+    </div> : <p className="span-all operation-hint" role="status">룰과 로그소스를 불러온 후 검증하고 저장할 수 있습니다.</p>)}
+    <fieldset disabled={!ready} className="span-all grid gap-3">{children}</fieldset>
   </>
 }
 
@@ -126,7 +134,7 @@ function policyValues(form: FormData) {
     minutes: Number(read('minutes')), timeout: Number(read('timeout')), max_rows: Number(read('max_rows')),
     description_keywords: list('description_keywords'), exclude_keywords: list('exclude_keywords'),
     keyword_mode: read('keyword_mode'), keyword_logic: read('keyword_logic'),
-    summary_aql: read('summary_aql'), summary_fields: list('summary_fields'),
+    deadline_days:Number(read('deadline_days')), summary_aql: read('summary_aql'), summary_fields: list('summary_fields'),
     keywords: list('keywords'), fields: list('fields'), field_mapping, aggregation, aql: read('aql'),
     user_id_field: read('user_id_field'), user_name_field: read('user_name_field'),
     mail_template: read('mail_template') || null, excel_template: read('excel_template') || null,
@@ -146,6 +154,18 @@ export function Catalog({ title, path }: { title: string; path: string }) {
   const names = new Map(services.data?.map(s => [s.id, s.name]))
   const current = editing && editing !== 'new' ? editing : undefined
 
+  const [validated, markValidated] = useState(false)
+  function validate(form:FormData) {
+    void action.run(async()=>{
+      markValidated(false)
+      await request('/policies/validate'+(current?'?key='+current.id:''),'POST',{
+        name:form.get('name'),active:form.has('active'),...policyValues(form),
+      })
+      markValidated(true)
+      return '정책 설정 검증 완료'
+    })
+  }
+
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (extraction && !current) return
@@ -155,8 +175,12 @@ export function Catalog({ title, path }: { title: string; path: string }) {
         name: form.get('name'), active: form.has('active'),
         ...(mode === '정책' ? policyValues(form) : { description: form.get('description') }),
       }
+      if (mode==='정책' && body.active) {
+        await request('/policies/validate'+(current?'?key='+current.id:''),'POST',body)
+      }
       await request(current ? endpoint + '/' + current.id : endpoint, current ? 'PUT' : 'POST', body)
       setCopy(undefined)
+      markValidated(false)
       edit(null)
       return '저장했습니다.'
     })
@@ -189,6 +213,8 @@ export function Catalog({ title, path }: { title: string; path: string }) {
 
   return <div className="module">
     <PageTitle title={title}>
+      {path==='/policies' && <div className="flex gap-2"><a className="btn" href="/rules">QRadar 룰 매핑</a><a className="btn" href="/exceptions">탐지 예외 관리</a></div>}
+      {extraction && <a className="btn" href="/integrations">QRadar Ariel 실행</a>}
       {extraction && <button className="btn primary" onClick={() => {action.clear(); edit('new')}}>AQL 직접 실행 · Mock</button>}
       {!extraction && <button className="btn primary" onClick={() => { action.clear(); edit('new') }}>
         <Plus size={16}/>{mode} 추가</button>}
@@ -234,16 +260,23 @@ export function Catalog({ title, path }: { title: string; path: string }) {
           </Table>
         </>}
     </section>
-    {editing && <Dialog title={extraction && !current ? 'AQL 직접 실행 · Mock' : mode + (current ? ' 수정' : ' 추가')} close={() => { edit(null); setCopy(undefined); action.clear() }}>
-      <form onSubmit={save}>
+    {editing && <Dialog title={extraction && !current ? 'AQL 직접 실행 · Mock' : mode + (current ? ' 수정' : ' 추가')} close={() => { edit(null); setCopy(undefined); markValidated(false); action.clear() }}>
+      <form onSubmit={save} onChange={()=>markValidated(false)}>
         <div className="fields">
           <label>{mode}명<input required maxLength={150} name="name" defaultValue={current?.name ?? copy?.name}/></label>
           <label className="check"><input type="checkbox" name="active" defaultChecked={current?.active ?? copy?.active ?? true}/>활성화</label>
           {mode === '시스템' && <label className="span-all">시스템 설명<input name="description" defaultValue={current?.description}/></label>}
-          {mode === '정책' && <PolicyFields policy={(current ?? copy) as Policy | undefined} services={services.data ?? []} />}
+          {mode === '정책' && <PolicyFields policy={(current ?? copy) as Policy | undefined} services={services.data ?? []}>
+            {(!extraction || current) && <>
+              <button type="button" className="btn" disabled={action.busy}
+                onClick={e=>validate(new FormData(e.currentTarget.form!))}>정책 검증</button>
+              <small>{validated ? '검증 완료 · 저장 시 다시 확인합니다.' : '작성 중 · 활성화 저장 전에 매핑, 필드, AQL 구문을 검증합니다.'}</small>
+            </>}
+            <Feedback error={action.error} />
+            {extraction && !current ? <p>시스템과 조회 조건을 입력한 후 미리보기 또는 Mock 실행을 사용하세요. 정책은 저장되지 않습니다.</p> : <Submit busy={action.busy} />}
+          </PolicyFields>}
         </div>
-        <Feedback error={action.error} />
-        {extraction && !current ? <p>시스템과 조회 조건을 입력한 후 미리보기 또는 Mock 실행을 사용하세요. 정책은 저장되지 않습니다.</p> : <Submit busy={action.busy} />}
+        {mode === '시스템' && <><Feedback error={action.error}/><Submit busy={action.busy}/></>}
       </form>
     </Dialog>}
   </div>
@@ -292,7 +325,7 @@ function QueryTest({ policy, fields, setFields, summaryFields, setSummaryFields 
       <label>조회 시작 (현지 시간)<input name="start" type="datetime-local"/></label>
       <label>조회 종료 (현지 시간)<input name="end" type="datetime-local"/></label>
       <label>테스트 대상<select name="stage" value={stage} onChange={e => {setStage(e.target.value); show(undefined)}} disabled={action.busy}>
-        <option value="logs">Raw · 원본 로그</option><option value="summary">Summary · 사용자별 건수</option><option value="identity">대상자 추출 AQL</option></select></label>
+        <option value="logs">Raw · 원본 로그</option><option value="summary">Summary · 동적 집계</option><option value="identity">대상자 추출 AQL</option></select></label>
       <small>시간을 비우면 탐지 시각과 정책 기간을 사용합니다. 치환 결과는 UTC입니다.</small>
     </div>
     <div className="flex gap-2">

@@ -22,7 +22,7 @@ async def test_local_spa_and_api_precedence(tmp_path, monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as client:
         assert (await client.get("/responses?progress=test")).text == "APP"
         assert (await client.get("/assets/test.js")).text == "asset"
-        assert (await client.get("/api/v1/nonexistent")).status_code == 404
+        assert (await client.get("/api/v1/nonexistent")).status_code == 401
         assert (await client.get("/.env")).status_code == 404
         assert (await client.get("/api/v1/health")).json() == {"status":"ok"}
         docs = (await client.get("/docs")).text

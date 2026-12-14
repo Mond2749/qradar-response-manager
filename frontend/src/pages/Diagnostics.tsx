@@ -78,6 +78,11 @@ export function Diagnostics() {
     {notice && <p role="status" className="feedback">{notice}</p>}
     <section className="panel">
       <div className="toolbar">
+        {Object.entries({error:'오류 로그',qradar_api:'QRadar API',aql:'AQL 실행',collection:'수집',workflow:'소명 처리'}).map(([file,label])=>
+          <button key={file} className={'btn '+(filters.file===file?'primary':'')} aria-pressed={filters.file===file}
+            onClick={()=>{setRows([]);setFilters({...filters,file});refresh(n=>n+1)}}>{label}</button>)}
+      </div>
+      <div className="toolbar">
         <select aria-label="로그 파일" {...bind('file')}>{(status?.files??['error']).map(f=><option key={f} value={f}>{f}.log</option>)}</select>
         <select aria-label="로그 레벨" {...bind('level')}><option value="">전체 레벨</option>{['ERROR','WARN','INFO','DEBUG'].map(x=><option key={x}>{x}</option>)}</select>
         <input aria-label="시작일" type="date" {...bind('start')}/> ~ <input aria-label="종료일" type="date" {...bind('end')}/>

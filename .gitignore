@@ -74,3 +74,18 @@ logs/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# RC secrets and release artifacts
+*.key
+*.pem
+*.pfx
+*.jks
+*.crt
+*.pwd
+*.dpapi
+*.jar
+*.tar.gz
+secrets/
+certs/
+*.har
+*.bak

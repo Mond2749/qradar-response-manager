@@ -1,0 +1,10 @@
+FROM qrm-vdi-postgres:17.12 AS source
+RUN unlink /etc/ssl/private/ssl-cert-snakeoil.key && unlink /etc/ssl/certs/ssl-cert-snakeoil.pem
+FROM scratch
+COPY --from=source / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/17/bin GOSU_VERSION=1.20 LANG=en_US.utf8 PG_MAJOR=17 PG_VERSION=17.12-1.pgdg13+1 PGDATA=/var/lib/postgresql/data
+VOLUME /var/lib/postgresql/data
+EXPOSE 5432
+STOPSIGNAL SIGINT
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["postgres"]

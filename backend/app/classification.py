@@ -53,6 +53,8 @@ def normalize(raw, rule_names=None, *, allow_mock_default=True):
     for item in raw_rules:
         rule_id = item.get("id") if isinstance(item, dict) else item
         if type(rule_id) is not int or rule_id <= 0:
+            if not allow_mock_default:
+                raise ValueError("룰 식별자 형식을 확인하세요.")
             continue
         name = rule_names.get(rule_id)
         if not name and isinstance(item, dict):
@@ -142,6 +144,9 @@ def by_description(db, event, allowed, summary="", manual=None, *, test=False):
         policy, = candidates
     config = policy_data(policy, db.get(Extraction, policy.id))
     pairs = [[r["id"], sid] for r in allowed for sid in ids if r["source_id"] in (None, sid)]
+    if not event["rules"]:
+        # Description 매핑은 룰이 선택 사항이다. 없음과 임의의 룰 허용을 구분한다.
+        pairs = [[None, sid] for sid in ids]
     plan = {**config, "service": system.name, "actions": list(dict.fromkeys(s.action for s in sources)),
             "sources": ids, "rules": [r["id"] for r in allowed], "pairs": pairs}
     if (config["source_ids"] and not set(ids) <= set(config["source_ids"])) or any(

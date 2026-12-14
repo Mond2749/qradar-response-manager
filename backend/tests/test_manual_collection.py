@@ -57,19 +57,24 @@ async def test_manual_mock_preview_confirmation_and_duplicate_preservation(api, 
     assert first["counts"] == {"success": 1, "failed": 0, "duplicate": 0, "excluded": 0, "unclassified": 0}
     assert len((await api.get("offenses/7001")).json()["subjects"]) == 4
     subject = next(row for row in (await api.get("subjects")).json() if row["user_id"] == "demo-a")
+    assert subject["managed"]
     changed = await api.patch("subjects/progress", json={
         "targets": [{"id": subject["id"], "version": subject["progress_version"]}],
         "progress": "소명 진행 중",
         "reason": "합성 시험",
         "review_comment": "기존 의견 유지 확인",
     })
-    assert changed.json()["changed"] == 1
+    assert changed.status_code == 409
+    assert (await api.post("reviews/decide", json={
+        "targets": [{"id": subject["id"], "version": 0}],
+        "action": "exclude", "reason": "기존 의견 유지 확인",
+    })).is_success
 
     second = await confirm(api, await preview(api, 7001), 7001)
     assert second["counts"]["duplicate"] == 1 and second["counts"]["success"] == 0
     updated = (await api.get(f'offenses/7001/subjects/{subject["id"]}')).json()
-    assert updated["progress"] == "소명 진행 중"
-    assert updated["review_comment"] == "기존 의견 유지 확인"
+    assert updated["managed"] and updated["progress"] == "소명 제외"
+    assert updated["exclusion_reason"] == "기존 의견 유지 확인"
     assert len((await api.get(f'subjects/history?subject_id={subject["id"]}')).json()) == 1
     with Session(engine) as db:
         assert db.scalar(select(CollectionRun).where(CollectionRun.status == "completed"))
@@ -104,7 +109,8 @@ async def test_preview_invalidated_when_policy_classification_changes(api, engin
         assert db.get(Offense, 7001) is None
 
 
-async def test_real_manual_pipeline_uses_mock_http_and_existing_field_mapping(api, application):
+@pytest.mark.parametrize("missing",[False,True])
+async def test_real_manual_pipeline_uses_mock_http_and_existing_field_mapping(api, application,missing):
     policy = (await api.get("policies")).json()[0]
     key = policy.pop("id")
     policy.update(
@@ -142,7 +148,7 @@ async def test_real_manual_pipeline_uses_mock_http_and_existing_field_mapping(ap
             return httpx.Response(200, json={"status": "COMPLETED"})
         if request.url.path.endswith("/results"):
             return httpx.Response(200, json={"events": [{
-                "offense_id": 9234, "rule_id": 3101, "source": 1,
+                "offense_id": 9234, "devicetime": None if missing else event["start_time"]-1000, "rule_id": 3101, "source": 1,
                 "user_id": "demo-a", "user_name": "가상대상 A", "marker": "A-01",
             }]})
         return httpx.Response(404)
@@ -161,6 +167,10 @@ async def test_real_manual_pipeline_uses_mock_http_and_existing_field_mapping(ap
     assert report["mode"] == "real"
     assert "demo-a" not in repr(report)
     run = await confirm(api, report, 9234)
+    if missing:
+        assert run["status"]=="partial" and "devicetime" in run["items"][0]["reason"]
+        assert run["counts"]["success"]==0
+        return
     assert run["mode"] == "real" and run["counts"]["success"] == 1, run["items"]
     assert run["counts"]["failed"] == 0
     assert ("POST", "/api/ariel/searches") in calls
@@ -223,7 +233,7 @@ async def test_real_auth_failure_is_recorded_and_safe_retry_succeeds(api, applic
             return httpx.Response(200, json={"status": "COMPLETED"})
         if request.url.path.endswith("/results"):
             return httpx.Response(200, json={"events": [{
-                "offense_id": 9235, "rule_id": 3101, "logsourceid": 1,
+                "offense_id": 9235, "devicetime": event["start_time"]-1000, "rule_id": 3101, "logsourceid": 1,
                 "user_id": "demo-a", "user_name": "가상대상 A", "marker": "A-01",
             }]})
         return httpx.Response(404)
@@ -259,3 +269,140 @@ async def test_log_retention_policy_has_no_implicit_expiry_or_deletion(api):
     assert (await api.get("collection/retention")).json()["retention_days"] == 180
     cleared = await api.put("collection/retention", json={"retention_days": None})
     assert cleared.json()["retention_days"] is None and not cleared.json()["automatic_deletion"]
+
+
+async def test_resume_saved_raw_without_qradar_calls(api,application,engine,monkeypatch):
+    from app import collection
+    from app.api.v1 import operations
+    from app.models import CollectionRunItem
+    import asyncio
+    validate=collection.validate_identity
+    def fail(*args):
+        raise collection.QueryError("식별 오류")
+    monkeypatch.setattr(collection,"validate_identity",fail)
+    run=await confirm(api,await preview(api,7001),7001)
+    assert run["status"]=="partial"
+    stages=run["items"][0]["stages"]
+    assert stages["Raw AQL"]=="완료" and stages["대상자 분리"]=="실패"
+    monkeypatch.setattr(collection,"validate_identity",validate)
+    def blocked(*args):
+        pytest.fail("불필요한 재조회")
+    monkeypatch.setattr(collection,"fetch_raw",blocked)
+    monkeypatch.setattr(application.state.qradar,"get_event",blocked)
+    with Session(engine) as db,db.begin():
+        job=db.get(CollectionRun,run["id"])
+        job.status="running"
+        job.counts={k:0 for k in job.counts}
+        db.scalar(select(CollectionRunItem).filter_by(run_id=job.id)).status="pending"
+    assert operations.recover(application)==[run["id"]]
+    state=application.state
+    await asyncio.to_thread(operations.c.execute_run,engine,state.collection_lock,state.ariel_lock,run["id"],
+                            state.connection,state.test_transport,state.qradar)
+    done=(await api.get("collection/runs/"+run["id"])).json()
+    assert done["status"]=="completed" and done["items"][0]["stages"]["소명 생성"]=="완료"
+    assert not operations.recover(application)
+
+
+async def test_summary_retry_uses_only_saved_raw(api,application,monkeypatch):
+    from app import summary,collection
+    from app.aql import WINDOW
+    cfg=(await api.get("policies")).json()[0]
+    key=cfg.pop("id")
+    cfg["summary_aql"]="SELECT user_id, COUNT(*) AS n FROM events WHERE INOFFENSE({{offense_id}}) GROUP BY user_id "+WINDOW
+    assert (await api.put(f"policies/{key}",json=cfg)).is_success
+    original=summary.split_summary
+    async def partial(*a,**k):
+        raise collection.QueryError("Summary 결과 미완료")
+    monkeypatch.setattr(summary,"split_summary",partial)
+    job=await confirm(api,await preview(api,7001),7001)
+    assert job["status"]=="partial" and job["items"][0]["stages"]["Summary AQL"]=="실패"
+    row=next(r for r in (await api.get("reviews")).json() if r["user_id"]=="demo-a")
+    body={"action":"request","targets":[{"id":row["id"],"version":0}]}
+    assert (await api.post("reviews/decide",json=body)).status_code==409
+    monkeypatch.setattr(summary,"split_summary",original)
+    def blocked(*args):
+        pytest.fail("이미 수집한 원본을 다시 읽음")
+    monkeypatch.setattr(collection,"fetch_raw",blocked)
+    monkeypatch.setattr(application.state.qradar,"get_event",blocked)
+    assert (await api.post("ops/run",json=[7001])).is_success
+    assert (await api.get("ops")).json()["jobs"][0]["stages"]["Summary AQL"]=="완료"
+    assert (await api.post("reviews/decide",json=body)).is_success
+
+
+@pytest.mark.parametrize("fault", ["none", "description", "foreign", "partial", "short", "timeout", "ambiguous"])
+async def test_api27_ariel_collection_contract(api, application, engine, fault):
+    from app.aql import WINDOW
+
+    policy = (await api.get("policies")).json()[0]
+    key = policy.pop("id")
+    if fault == "description":
+        policy["description_keywords"] = ["합성"]
+    policy.update(identity_mode="custom", query_mode="user", aql=BY_USER,
+                  identity_aql="SELECT DISTINCT user_id FROM events WHERE INOFFENSE({{offense_id}}) " + WINDOW,
+                  field_mapping={"event_time": "event_ms", "logsource_id": "source"},
+                  summary_aql="SELECT user_id, MAX(event_ms) AS newest FROM events WHERE INOFFENSE({{offense_id}}) GROUP BY user_id " + WINDOW,
+                  summary_fields=["user_id", "newest"])
+    assert (await api.put(f"policies/{key}", json=policy)).is_success
+    now = int(datetime.now(timezone.utc).timestamp()*1000)
+    event = {"id": 9251, "rules": [{"id": 3101, "source_id": 1}], "description": "합성",
+             "log_sources": [{"id": 1}], "start_time": now, "extra": {"preserve": True}}
+    if fault == "description":
+        del event["rules"]
+    if fault == "ambiguous":
+        event["rules"].append({"id":3101,"source_id":1})
+    raw = {"user_id":"demo-a","user_name":"가상대상 A","source":"1","event_ms":now-2000,"marker":"ROW-1"}
+    if fault == "foreign":
+        raw["offense_id"] = 9252
+    calls, removed, canceled = [], [], []
+    states = iter(["WAIT", "EXECUTE", "SORTING"] if fault=="none" else [])
+
+    def handle(request):
+        assert request.headers["Version"] == "27.0" and request.headers["SEC"] == SECRET
+        path = request.url.path
+        if path == "/api/siem/offenses/9251":
+            return httpx.Response(200, json=event)
+        if path == "/api/ariel/searches":
+            query = request.url.params["query_expression"]
+            assert request.method == "POST" and "INOFFENSE(9251)" in query and "logsourceid IN (1)" in query
+            calls.append(query)
+            return httpx.Response(201, json={"search_id": f"search-{len(calls)}"})
+        key = f"search-{len(calls)}"
+        if path.endswith("/results"):
+            assert request.headers["Range"] == "items=0-9"
+            rows = [[{"user_id":"demo-a"}],[raw],[{"user_id":"demo-a","newest":now-2000}]][len(calls)-1]
+            if fault=="partial" and len(calls)==2:
+                return httpx.Response(206,headers={"Content-Range":"items 0-0/7"},json={"events":rows})
+            return httpx.Response(200,json={"events":rows})
+        assert path == "/api/ariel/searches/" + key
+        if request.method=="DELETE":
+            removed.append(key)
+            return httpx.Response(202)
+        if request.method=="POST":
+            assert request.url.params["status"] == "CANCELED"
+            canceled.append(key)
+            return httpx.Response(202)
+        return httpx.Response(200,json={"status":next(states,"TIMEOUT" if fault=="timeout" else "COMPLETED"),
+                                        "record_count":2 if fault=="short" else 1})
+
+    application.state.test_transport = httpx.MockTransport(handle)
+    assert (await api.put("integration/settings",json={"mode":"real","base_url":"https://console.example.invalid",
+                                                       "version":"27.0","token":SECRET,"max_rows":10})).is_success
+    assert (await api.post("sync/sources")).status_code == 409
+    report = await confirm(api, await preview(api,9251),9251)
+    assert removed == [f"search-{i+1}" for i in range(len(calls))]
+    assert canceled == (["search-1"] if fault=="timeout" else [])
+    if fault=="none":
+        simulated = await api.get("ops/simulation/9251")
+        assert simulated.is_success and simulated.json()["previews"][0]["summary"][0]["newest"]==now-2000
+    with Session(engine) as db:
+        assert db.get(Offense,9251).raw_json == event
+        if fault not in ("none","description"):
+            assert report["status"]=="partial" and not db.scalar(select(Subject))
+            assert not db.scalar(select(LogRow))
+            return
+        assert report["counts"]["success"] == 1 and len(calls)==3
+        assert "demo-a" in calls[1] and "MAX(" in calls[2]
+        subject = db.scalars(select(Subject)).one()
+        assert subject.user_id=="demo-a" and subject.config["summary_result"]==[{"user_id":"demo-a","newest":now-2000}]
+        row = db.scalars(select(LogRow)).one()
+        assert row.subject_id==subject.id and row.payload=={**raw,"rule_id":None if fault=="description" else 3101,"offense_id":9251,"logsourceid":1}

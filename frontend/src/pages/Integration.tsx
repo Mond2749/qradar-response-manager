@@ -41,6 +41,24 @@ type Report = {
   calls: { method: string; path: string; status: number }[]
 }
 
+type ArielPreview = {
+  preview_id: string
+  mode: Options['mode']
+  offense_id: number
+  policy_id: number
+  policy_name: string
+  rule_ids: number[]
+  user_id: string | null
+  source_ip: string | null
+  source_ids: number[]
+  start_time: string
+  end_time: string
+  max_rows: number
+  timeout_seconds: number
+  query: string
+  expires_at: string
+}
+
 const exportPaths: Record<Kind, string> = {
   auth: '/api/help/versions',
   offenses: '/api/siem/offenses',
@@ -116,6 +134,8 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
   const [traceCopyError, setTraceCopyError] = useState('')
   const [offset, page] = useState(0)
   const [ids, select] = useState<number[]>([])
+  const [aqlPreview, setAqlPreview] = useState<ArielPreview>()
+  const [aqlApproved, approveAql] = useState(false)
   const policies = useData<Policy[]>('/policies')
   const action = useAction()
   const catalog = kind === 'rules' || kind === 'sources'
@@ -125,8 +145,19 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
     void action.run(async () => {
       show(undefined)
       select([])
+      setAqlPreview(undefined)
+      approveAql(false)
       const start = Number(data.get('offset')) || 0
       page(start)
+      if (kind === 'ariel') {
+        const preview = await request<ArielPreview>('/integration/ariel/preview', 'POST', {
+          mode: options.mode, kind, offense_id: Number(data.get('offense_id')),
+          policy_id: Number(data.get('policy_id')),
+          user_id: data.get('user_id') || null, source_ip: data.get('source_ip') || null,
+        })
+        setAqlPreview(preview)
+        return 'AQL을 실행하지 않았습니다. 미리보기를 확인한 뒤 별도 승인하세요.'
+      }
       const report = await request<Report>('/integration/probe', 'POST', {
         mode: options.mode, kind, offset: start, offense_id: Number(data.get('offense_id')) || null,
         policy_id: Number(data.get('policy_id')) || null,
@@ -137,13 +168,27 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
       return ''
     })
   }
+  function confirmAql() {
+    if (!aqlPreview || !aqlApproved) return
+    const preview = aqlPreview
+    setAqlPreview(undefined)
+    approveAql(false)
+    show(undefined)
+    void action.run(async () => {
+      const report = await request<Report>('/integration/ariel/confirm', 'POST', { preview_id: preview.preview_id })
+      show(report)
+      return ''
+    })
+  }
   return <section className="panel connection">
     <h2><Plug size={18}/>API 테스트</h2>
     <div className="flex flex-wrap gap-2">{(Object.keys(tasks) as Kind[]).map(task =>
       <button disabled={action.busy} key={task} className={kind === task ? 'btn primary' : 'btn'}
-        aria-pressed={kind === task} onClick={() => { choose(task); show(undefined); select([]); action.clear() }}>
+        aria-pressed={kind === task} onClick={() => {
+          choose(task); show(undefined); select([]); setAqlPreview(undefined); approveAql(false); action.clear()
+        }}>
         {tasks[task]}</button>)}</div>
-    <form key={kind} onSubmit={run}>
+    {(!aqlPreview || kind !== 'ariel') && <form key={kind} onSubmit={run}>
       {kind === 'auth' && <p>버전 헤더 없이 지원 목록을 조회합니다. 버전을 입력한 뒤 각 API의 권한을 별도로 확인하세요.</p>}
       {catalog && <label>조회 시작 위치 · 0부터 {options.max_rows}개씩
         <input name="offset" type="number" min={0} max={1000000} defaultValue={0}/></label>}
@@ -159,10 +204,38 @@ function Diagnostics({ options, onVersions }: { options: Options; onVersions: (v
           <label>User ID<input name="user_id" autoComplete="off" placeholder="사용자 기반 정책만 입력"/></label>
           <label>출발지 IP<input name="source_ip" autoComplete="off" placeholder="선택 입력"/></label>
         </div>
-        <p>Offense의 룰과 로그소스를 연결한 정책만 실행합니다. 테스트 후 임시 검색을 정리합니다. <Link to="/policies" className="text-link">반환 필드 설정</Link></p>
+        <p>미리보기 단계에서는 Offense와 정책만 읽습니다. AQL 검색은 실행하지 않습니다. <Link to="/policies" className="text-link">반환 필드 설정</Link></p>
       </>}
-      <button className="btn" disabled={action.busy}><Play size={15}/>{action.busy ? '요청 처리 중…' : (options.mode === 'mock' ? 'Mock 테스트 실행' : 'Real 테스트 실행')}</button>
-    </form>
+      <button className="btn" disabled={action.busy}><Play size={15}/>{action.busy ? '요청 처리 중…' : kind === 'ariel' ? 'AQL 미리보기' : (options.mode === 'mock' ? 'Mock 테스트 실행' : 'Real 테스트 실행')}</button>
+    </form>}
+    {aqlPreview && kind === 'ariel' && <div className="probe-result">
+      <h3>Ariel AQL 실행 전 검토</h3>
+      <p>아직 QRadar Ariel 검색을 실행하지 않았습니다. 아래 범위와 쿼리를 확인하고, 검색 실행을 명시적으로 승인하세요.</p>
+      <dl>
+        <div><dt>모드</dt><dd>{aqlPreview.mode === 'mock' ? 'Mock' : 'Real QRadar'}</dd></div>
+        <div><dt>Offense · 정책</dt><dd>#{aqlPreview.offense_id} · #{aqlPreview.policy_id} {aqlPreview.policy_name}</dd></div>
+        <div><dt>Rule ID</dt><dd>{aqlPreview.rule_ids.join(', ') || '없음'}</dd></div>
+        <div><dt>대상 User ID</dt><dd>{aqlPreview.user_id || '정책에서 지정하지 않음'}</dd></div>
+        <div><dt>출발지 IP</dt><dd>{aqlPreview.source_ip || '없음'}</dd></div>
+        <div><dt>허용 Log Source ID</dt><dd>{aqlPreview.source_ids.join(', ')}</dd></div>
+        <div><dt>조회 기간</dt><dd>{aqlPreview.start_time} ~ {aqlPreview.end_time}</dd></div>
+        <div><dt>최대 결과 · Timeout</dt><dd>{aqlPreview.max_rows}건 · {aqlPreview.timeout_seconds}초</dd></div>
+        <div><dt>승인 만료</dt><dd>{new Date(aqlPreview.expires_at).toLocaleString()}</dd></div>
+      </dl>
+      <h4>실행될 AQL</h4>
+      <pre className="max-h-96 overflow-auto">{aqlPreview.query}</pre>
+      <label className="check"><input type="checkbox" checked={aqlApproved}
+        onChange={event => approveAql(event.target.checked)}/>
+        위 QRadar Offense, 대상, 기간, 결과 제한 및 AQL 검색 실행을 승인합니다.</label>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className="btn" disabled={action.busy} onClick={() => {
+          setAqlPreview(undefined); approveAql(false)
+        }}>취소</button>
+        <button className="btn primary" disabled={!aqlApproved || action.busy} onClick={confirmAql}>
+          <ShieldCheck size={15}/>{action.busy ? 'Ariel 검색 중…' : '승인하고 Ariel 검색 실행'}
+        </button>
+      </div>
+    </div>}
     <Feedback error={action.error || result?.error || policies.error} notice={action.notice}/>
     {result && <div className="probe-result">
     <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +343,7 @@ function Console({ initial }: {initial: Options}) {
   }
   return <div className="module">
     <div className="page-heading flex items-center gap-3">
-      <h1>API 연동 설정</h1><span className={options.mode === 'mock' ? 'mock' : 'badge waiting'}>
+      <h1>QRadar 연결</h1><span className={options.mode === 'mock' ? 'mock' : 'badge waiting'}>
         {options.mode === 'mock' ? 'Mock · 가상 응답' : 'Real · 수동 시험'}</span>
     </div>
     <div className="connection-grid">

@@ -19,6 +19,7 @@ public final class Worker {
     private Worker() {}
 
     public static void main(String[] args) {
+        System.setOut(new java.io.PrintStream(System.out, true, StandardCharsets.UTF_8));
         Map<String, String> input;
         try {
             input = readInput();

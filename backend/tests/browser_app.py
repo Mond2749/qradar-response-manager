@@ -22,6 +22,7 @@ def simulated_console(req):
     return httpx.Response(403, text="test-only-response")
 
 
+app.state.fixture = True
 app.state.test_transport = httpx.MockTransport(simulated_console)
 tempdir = TemporaryDirectory()
 engine = create_engine("sqlite:///" + (Path(tempdir.name) / "demo.sqlite").as_posix())

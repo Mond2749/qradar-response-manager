@@ -29,7 +29,9 @@ if sys.argv[2] == "init":
     assert len(request("services")) == 2
     request("policies", {"name":"오프라인 검증", "service_id":1})
     assert request("integration/probe",{"mode":"mock","kind":"offenses","offense_id":7001})["count"] == 1
-    r = request("integration/probe", {"mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1})
+    preview = request("integration/ariel/preview", {"mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1})
+    assert "INOFFENSE(7001)" in preview["query"]
+    r = request("integration/ariel/confirm", {"preview_id": preview["preview_id"]})
     assert r["success"] and r["count"] == 5
     request("offenses/collect", {})
     s = request("subjects")[0]

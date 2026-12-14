@@ -36,6 +36,7 @@ class PolicyInput(ServiceInput):
     exclude_keywords: list[Name] = Field(default_factory=list, max_length=50)
     keyword_mode: Literal["contains", "exact"] = "contains"
     keyword_logic: Literal["AND", "OR"] = "OR"
+    deadline_days: int = Field(0,ge=0,le=3650)
     summary_aql: str = Field("", max_length=10000)
     summary_fields: list[Name] = Field(default_factory=list, max_length=100)
     keywords: list[Name] = Field(default_factory=list, max_length=50)
@@ -60,6 +61,20 @@ def policy_data(policy: Policy, extraction: Extraction):
 
 
 def save_policy(db, policy, data):
+    for name in ("raw_schema","summary_schema"):
+        specs=data.aggregation.get(name,[])
+        if not isinstance(specs,list) or len(specs)>100:
+            raise HTTPException(422,"필드 설정 배열을 확인하세요.")
+        labels=set()
+        for spec in specs:
+            if (not isinstance(spec,dict) or not isinstance(spec.get("key"),str) or not spec["key"]
+                    or spec.get("format","text") not in ("text","number","kst")
+                    or not isinstance(spec.get("required",False),bool)):
+                raise HTTPException(422,"필드명과 형식을 확인하세요.")
+            label=spec.get("label",spec["key"])
+            if not isinstance(label,str) or not label or label=="Offense" or label in labels:
+                raise HTTPException(422,"표시 이름의 공백 또는 중복을 확인하세요.")
+            labels.add(label)
     if data.user_id_field == data.user_name_field:
         raise HTTPException(422, "사용자 ID와 이름 필드를 구분하세요.")
     if not db.get(Service, data.service_id):

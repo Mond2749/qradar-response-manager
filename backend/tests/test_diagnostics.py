@@ -102,7 +102,13 @@ async def test_rotation_and_debug(monkeypatch):
 
 
 async def test_mock_ariel_trace(api):
-    response = await api.post("integration/probe",json={"mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1})
+    preview = await api.post("integration/ariel/preview",json={
+        "mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1,
+    })
+    assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+    assert "LIMIT" in preview.json()["query"] and "START " in preview.json()["query"]
+    assert not log.recent("aql")
+    response = await api.post("integration/ariel/confirm",json={"preview_id":preview.json()["preview_id"]})
     assert response.json()["success"]
     rows = log.recent("aql")
     assert {row["trace"] for row in rows}=={response.headers["x-request-id"]}

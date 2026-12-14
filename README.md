@@ -1,5 +1,32 @@
 # QRadar Response Manager
 
+## v1.0.0-rc.1 · 사내 검증 후보
+
+내부정보 유출 의심 탐지를 담당자가 검토하고 대상자에게 설명을 요청하는 업무를 지원한다. 사내 운영 전환과 GitHub 공개는 보류 중이다. 아래 이전 단계 기록은 당시 동작을 설명한다.
+
+![합성 사용자별 검토 화면](docs/mock-review.png)
+
+### 구성과 흐름
+
+React·TypeScript → FastAPI → SQLAlchemy·PostgreSQL 17. Windows에서는 내장 서버를 사용하며 Linux에서는 Nginx가 HTTPS를 처리한다. QRadar REST API와 AQL은 읽기 전용으로 사용한다. Java Worker는 승인된 JDBC 드라이버만 로드한다.
+
+1. 담당자가 수동 조회를 승인하거나 관리자가 수집 일정을 설정한다.
+2. 로그소스와 설명으로 시스템·정책을 찾고 정책별 Raw와 Summary를 대상자별로 나눈다. 새 사용자는 기존 설정을 재사용한다. 동일 Offense의 후속 이벤트는 자동 갱신하지 않는다.
+3. 검토 대기에서 요청 여부를 결정한다. 정책별 메일과 Excel 양식이 적용된다. 담당자가 주소와 내용을 확인하고 승인한 건만 별도로 발송한다.
+4. 담당자가 Outlook 회신을 확인하고 소명 내용·검토 의견을 기록한다. 완료 이후에도 승인본과 첨부 원본을 조회할 수 있다.
+
+### 시작하기
+
+주 메뉴는 대시보드, 탐지 관리, 소명 관리, 정책 및 템플릿, 환경 설정, 운영 관리 6개 그룹이며 관리자 기준 25개 항목이다. 운영 관리 → 시스템 진단 및 로그에서 QRadar API와 오류 기록을 조회한다. 소명 통합 목록의 단계 탭과 전체 · 상세 검색에서 같은 건을 확인한다. 환경 설정 → SMTP 설정에서 발신자와 허용 범위를 관리한다. 수신자 주소록은 없으며 To와 CC를 건별로 입력한다.
+
+수집 이력은 수집·매핑·Raw AQL·Summary AQL·대상자 분리·소명 생성 상태를 기록한다. 단일 서버에서 한 번에 한 작업을 실행한다. 같은 QRadar 원본의 Offense ID를 중복 저장하지 않는다. 인스턴스별 DB를 분리하고 같은 ID의 후속 이벤트를 자동 반영하지 않는다. 작업 실행 이력에서 실패 항목을 선택해 재처리한다. 완료 Raw를 보관한 작업은 설정이 일치할 때 재사용한다. 자동 병합은 꺼져 있으며 동일 시스템·정책·대상자의 검토 대기 건만 담당자가 묶는다.
+
+Windows ZIP은 별도 빈 폴더에 풀고 PowerShell에서 .\start.bat -Mock을 실행한다. 처음 로그인할 때 data/setup-mock.key의 일회용 값과 새 관리자 암호를 입력한다. 종료는 .\stop.bat -Mock이다. [공개용 Mock 실행](docs/MOCK_QUICKSTART.md)과 [Linux 설치](docs/DEPLOYMENT.md)를 참고한다.
+
+기본 발송과 예약 수집은 꺼져 있다. 서버에서 역할, 세션, 변경 요청 헤더, 대상자 매핑과 승인본을 검사한다. [보안 제약](SECURITY.md), [검증 범위와 테스트 결과](docs/HANDOVER.md), [사내 점검](docs/COMPANY_VALIDATION_GUIDE.md)을 먼저 확인한다.
+
+## 이전 단계 기록
+
 IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과 Excel 상세자료를 준비하는 보안 담당자용 웹 시스템이다. 담당자가 수신자와 내용을 검토하고 명시적으로 승인하면 발송하고, 이후의 소명 처리까지 추적하는 것을 목표로 한다.
 
 **STEP 6 · 2026-12-14**  최우선 목표는 내부정보 유출 소명 메일 자동화와 이력 관리다. [로드맵](docs/ROADMAP.md)에 따라 수집·분류와 제한된 Mock AQL을 먼저 검증한다. [연동 안내](docs/QRADAR_INTEGRATION.md)에서 Description 매핑, 재분류와 사내 확인 항목을 확인한다. 신규 메일·소명 업무는 12월 15일 이후, JDBC 후속 작업은 개발 후반부로 이관한다.
@@ -14,7 +41,7 @@ IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과
 
 **STEP 5**에서는 메일·요약·Excel 템플릿의 버전 관리와 공통/시스템/정책 매핑, 대상자별 미리보기 및 XLSX 다운로드를 제공한다. 대상자 매핑과 로그 연결을 매번 확인하고 메일 HTML과 Excel 수식 입력을 안전하게 처리한다. 메일 내용은 미리보기만 제공하며 발송하지 않는다.
 
-**인수 시점의 연동 구현** QRadar 연결 점검을 저장된 Real Console 주소로 제한하고, 지원 API Version 선택과 검토 확인형 마스킹 진단 내보내기를 추가했다. 인사정보 설정 영속화, 승인 Driver registry, 별도 JVM Worker, ID·이름·이메일 필드 매핑, 검토형 staging·명시적 반영과 동기화 이력을 구현하고 합성 JDBC 응답으로 검증했다. 조회 미리보기는 결과 컬럼과 건수만 반환하며 비밀번호는 백엔드 메모리에만 유지한다. 로그인/역할 기반 관리자 권한과 staging 자동 만료 정책이 없어 실제 JDBC 시험은 기본 비활성화이며 실제 회사 DB에 연결하지 않았다. QRadar 진단 보완, 메일 편집기, SMTP 승인·발송도 미완료다. [JDBC 안내](docs/HR_JDBC.md)와 [인수인계 문서](docs/HANDOVER.md)를 참고한다.
+**인수 시점의 연동 구현** QRadar 연결 점검을 저장된 Real Console 주소로 제한하고, 지원 API Version 선택과 검토 확인형 마스킹 진단 내보내기를 추가했다. Ariel 진단은 Offense와 정책을 읽어 실제 실행 AQL, 대상, 로그소스, 기간, 건수와 Timeout을 먼저 보여주고, 2분 내 명시적으로 승인한 1회 요청만 검색한다. 확인 시 정책·연동 설정·Offense 범위를 다시 검증하며 직접 검색 API 우회는 차단한다. 이 흐름은 Mock과 모의 HTTP로만 검증했고 실제 QRadar에는 접속하지 않았다. 인사정보 설정 영속화, 승인 Driver registry, 별도 JVM Worker, ID·이름·이메일 필드 매핑, 검토형 staging·명시적 반영과 동기화 이력도 구현하고 합성 JDBC 응답으로 검증했다. 조회 미리보기는 결과 컬럼과 건수만 반환하며 비밀번호는 백엔드 메모리에만 유지한다. 로그인/역할 기반 관리자 권한과 staging 자동 만료 정책이 없어 실제 JDBC 시험은 기본 비활성화이며 실제 회사 DB에 연결하지 않았다. 메일 편집기, SMTP 승인·발송은 미완료다. [JDBC 안내](docs/HR_JDBC.md)와 [인수인계 문서](docs/HANDOVER.md)를 참고한다.
 
 Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
 
@@ -137,7 +164,7 @@ npm.cmd --prefix frontend run test:workflow
 - `test:workflow`는 별도 로컬 포트 18131, 18132와 메모리 DB를 사용한다. 임직원 명단 교체와 정책 편집은 시연 DB에 영향을 주지 않는다.
 - 대시보드는 DB의 소명 통계와 탐지 목록을 사용한다. 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
 - `npm.cmd --prefix frontend run test:postgres`는 **실행 중인 Mock Compose DB에 시연 데이터를 추가**한다. 시스템 가상 별빛포털, 로그소스 9601, 룰 9651, 정책 및 Offense 960001을 웹에서 등록한다. 재시작 후 등록을 생략하려면 PowerShell에서 `$env:VERIFY_ONLY='1'`을 지정하고 같은 명령을 실행한다. 검증 후 `Remove-Item Env:VERIFY_ONLY`로 해제한다.
-- STEP 4-1/5 검증: Backend Pytest 76개, 기본 브라우저 4개, 업무 흐름 브라우저 11개 통과. TypeScript 검사와 Production Build, `compileall`, Alembic 단일 head 및 오프라인 SQL 렌더링 통과. 테스트는 격리된 Mock/SQLite 환경을 사용했다. 실제 PostgreSQL 운영 마이그레이션, QRadar, SMTP Relay 및 Mailpit은 검증하지 않았다. 상세는 [인수인계](docs/HANDOVER.md)를 참고한다.
+- 인수 전 STEP 6 AQL 승인 흐름 검증: Backend 전체 Pytest **91 passed, 10 skipped**(JDK가 필요한 테스트). 기본 브라우저 **7 passed**, TypeScript 검사와 Production Build 통과. 격리된 Mock/SQLite와 모의 HTTP만 사용했다. 별도 업무 흐름 브라우저 테스트는 포트 18131 사용 중으로 실행하지 않았고 해당 프로세스는 건드리지 않았다. 실제 PostgreSQL 운영 마이그레이션, QRadar, SMTP Relay 및 Mailpit은 검증하지 않았다. 상세는 [인수인계](docs/HANDOVER.md)를 참고한다.
 - 주요 코드는 `backend/app/api/v1`, `backend/app/core`, `frontend/src/components`, `frontend/src/pages`에 있다. 메뉴와 경로는 `frontend/src/navigation.ts`에서 관리한다.
 
 ## 소명자료 미리보기 · STEP 5

@@ -14,12 +14,14 @@ from pathlib import Path
 from prepare import BASE, BUILD, DOWNLOAD, ROOT, ORIGINS, digest
 
 HERE = ROOT/"deploy"
-STEP6 = sys.argv[1:] == ["--step6-portable"]
-OUT = BUILD/("step6-portable" if STEP6 else "release")
+PORTABLE = {"--rc-portable":"rc1","--step6-portable": "step6", "--step8-portable": "step8", "--step10-portable": "step10"}.get(sys.argv[1]) if len(sys.argv) == 2 else None
+OUT = BUILD/(f"{PORTABLE}-portable" if PORTABLE else "release")
+if PORTABLE=="rc1" and os.getenv("QRM_RC_BUILD"):
+    OUT = Path(os.environ["QRM_RC_BUILD"]).resolve()/"windows"
 PACKAGE_RUNTIME = Path(os.environ.get("QRM_PACKAGE_RUNTIME", BASE))
-VERSION = "0.2.0-step6" if STEP6 else "0.1.0"
+VERSION = "1.0.0-rc.1" if PORTABLE=="rc1" else f"0.2.0-{PORTABLE}" if PORTABLE else "0.1.0"
 PRODUCT = f"qradar-response-manager-v{VERSION}"
-OUT.mkdir(exist_ok=True)
+OUT.mkdir(parents=True,exist_ok=True)
 FRONT = BUILD/"frontbuild"
 NPM = BUILD/"npm-cache/_cacache"
 SWAGGER = DOWNLOAD/"swagger-ui-dist-5.36.0.tgz"
@@ -101,12 +103,17 @@ def package(kind):
     for name in ("QRADAR_INTEGRATION.md","HANDOVER.md","TROUBLESHOOTING.md"):
         files[name] = ROOT/"docs"/name
     files["DEPENDENCIES.json"] = OUT/"DEPENDENCIES.json"
-    files["RELEASE_NOTES.md"] = ROOT/"RELEASE_NOTES.md"
+    if PORTABLE not in ("step8", "step10","rc1"):
+        files["RELEASE_NOTES.md"] = ROOT/"RELEASE_NOTES.md"
     files[".env.example"] = ROOT/".env.example"
     files["licenses/pretendard.txt"] = DOWNLOAD/"pretendard-LICENSE.txt"
     for f in sorted((FRONT/"node_modules").rglob("LICENSE*")):
         if f.is_file():
             files["licenses/npm/"+f.relative_to(FRONT/"node_modules").as_posix()] = f
+    if PORTABLE=="rc1":
+        files["backend/jdbc/Worker.java"]=ROOT/"backend/jdbc/Worker.java"
+        for name in ("COMPANY_VALIDATION_GUIDE.md","SMTP_INTEGRATION.md","JDBC_INTEGRATION.md","DEPLOYMENT.md","MOCK_QUICKSTART.md"):
+            files[name]=ROOT/"docs"/name
     if kind=="docker-offline":
         files["images.tar"] = BUILD/"images.tar"
         for name in ("docker-api-copyright.txt","docker-pg-copyright.txt"):
@@ -121,7 +128,7 @@ def package(kind):
                 if name.startswith("pgsql/") and ("/pgxs/" in name or re.search("plpython|plperl|pltcl",name,re.I)):
                     continue
                 files[name]=p
-        if STEP6:
+        if PORTABLE:
             # The cached image context may predate the current migrations.
             files["backend/alembic.ini"] = ROOT/"backend/alembic.ini"
             for folder in ("app", "migrations"):
@@ -183,15 +190,16 @@ def package(kind):
 
 
 def checksums():
-    shutil.copy2(ROOT/"RELEASE_NOTES.md",OUT/"RELEASE_NOTES.md")
+    notes = "HANDOVER.md" if PORTABLE in ("step8", "step10","rc1") else "RELEASE_NOTES.md"
+    shutil.copy2(ROOT/("docs" if PORTABLE in ("step8", "step10","rc1") else "")/notes, OUT/notes)
     names = (
         "DEPENDENCIES.json",
-        "RELEASE_NOTES.md",
+        notes,
         f"{PRODUCT}-windows-portable.zip",
         f"{PRODUCT}-docker-offline.zip",
         f"{PRODUCT}-offline-dev.zip",
     )
-    if STEP6:
+    if PORTABLE:
         names = names[:3]
     lines = [digest(OUT/name)+"  "+name for name in names]
     (OUT/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="ascii")
@@ -199,7 +207,7 @@ def checksums():
 
 if __name__=="__main__":
     inventory()
-    kinds = ["windows-portable"] if STEP6 else sys.argv[1:]
+    kinds = ["windows-portable"] if PORTABLE else sys.argv[1:]
     for kind in kinds or ["windows-portable","docker-offline","offline-dev"]:
         package(kind)
     checksums()

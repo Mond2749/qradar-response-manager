@@ -11,7 +11,7 @@ from ...collection import collect, identify
 from ...database import DB, require
 from ...qradar.mock import MockQRadarClient, SCENARIOS
 from ...models import (
-    PROGRESS_STATES, Service, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution, ProgressHistory,
+    PROGRESS_STATES, CollectionRunItem, Service, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution, ProgressHistory,
 )
 
 router = APIRouter(tags=["탐지 및 소명 대상자"])
@@ -35,7 +35,7 @@ def scenario_client(key, rule, source, action, moment):
 
 @router.post("/offenses/scenario")
 def simulate(data: Scenario, db: DB, request: Request):
-    if request.app.state.empty_profile:
+    if request.app.state.empty_profile or request.app.state.connection.mode != "mock":
         raise HTTPException(409, "가상 탐지는 Mock 시연 DB에서만 생성할 수 있습니다.")
     if data.offense_id in SCENARIOS or db.get(Offense, data.offense_id):
         raise HTTPException(409, "이미 사용 중인 Offense ID입니다.")
@@ -50,6 +50,8 @@ def simulate(data: Scenario, db: DB, request: Request):
 def collect_mock(request: Request, db: DB, extended: bool = False):
     if request.app.state.empty_profile:
         raise HTTPException(409, "Mock 수집은 별도의 시연 DB에서 실행하세요.")
+    if request.app.state.connection.mode!="mock":
+        raise HTTPException(409,"Real 환경에서는 Mock 수집을 실행할 수 없습니다.")
     if db.scalar(select(Offense.id).where(Offense.id.in_(SCENARIOS), Offense.origin != "mock")):
         raise HTTPException(409, "다른 QRadar 환경의 Offense가 있습니다. 시연 DB를 분리하세요.")
     return asyncio.run(collect(db, request.app.state.qradar, extended))
@@ -66,7 +68,7 @@ def run_policy(key: int, request: Request, db: DB):
     if row.event.get("custom_action"):
         client = scenario_client(key, require(db, Rule, row.rule_id), row.event["source_ids"][0],
                                  row.event["custom_action"], row.detected_at)
-    return asyncio.run(collect(db, client, key=key))
+    return asyncio.run(collect(db, client, key=key, selected_events=[row.raw_json]))
 
 
 class MappingTest(BaseModel):
@@ -93,6 +95,9 @@ def assign_policy(key: int, data: Assignment, db: DB):
     row = require(db, Offense, key)
     if not data.confirmed or not row.event or row.status == "제외":
         raise HTTPException(409, "분류 가능한 탐지 건과 관리자 확인이 필요합니다.")
+    if any(r.review or r.review_parent or r.progress!="소명 대기"
+           for r in db.scalars(select(Subject).filter_by(offense_id=key))):
+        raise HTTPException(409, "검토 또는 발송 이력이 있는 탐지는 재분류할 수 없습니다.")
     before = f"{row.service_id or '-'}/{row.policy_id or '-'}"
     if data.policy_id:
         policy = require(db, Policy, data.policy_id)
@@ -169,7 +174,10 @@ def offenses(db: DB, description: str = "", offense_type: str = "",
         query = query.where(Offense.detected_at <= datetime.combine(end, time.max, KST).astimezone(timezone.utc))
     if offense_id:
         query = query.where(Offense.id == offense_id)
-    if status:
+    if status=="미분류 전체":
+        from .collection import UNCLASSIFIED
+        query = query.where(Offense.status.in_(UNCLASSIFIED))
+    elif status:
         query = query.where(Offense.status == status)
     else:
         query = query.where(Offense.status != "제외")
@@ -227,7 +235,8 @@ def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_
     }
     if sort not in sort_columns or direction not in ("asc", "desc"):
         raise HTTPException(422, "정렬 기준을 확인하세요.")
-    query = (select(Subject, Offense, count, system,
+    collected = select(CollectionRunItem.id).where(CollectionRunItem.offense_id == Offense.id).exists()
+    query = (select(Subject, Offense, count, system, collected,
                     func.coalesce(first_completed, Subject.completed_at),
                     latest_completed, last_status_change)
              .select_from(Subject).join(Offense).join(Policy, Subject.policy_id == Policy.id)
@@ -264,21 +273,23 @@ def subject_rows(db, offense_id=None, *, progress=None, service_id=None, policy_
     )
     return [
         subject_summary(
-            subject, offense, row_count, system_id,
+            subject, offense, row_count, system_id, collected=collected,
             first_completed_at=first_completed_at,
             last_completed_at=last_completed_at,
             last_status_changed_at=status_changed_at,
         )
-        for subject, offense, row_count, system_id, first_completed_at, last_completed_at, status_changed_at
+        for subject, offense, row_count, system_id, collected, first_completed_at, last_completed_at, status_changed_at
         in db.execute(query)
     ]
 
 
-def subject_summary(subject, offense, count, service_id=None, *, first_completed_at=None,
+def subject_summary(subject, offense, count, service_id=None, *, collected=False, first_completed_at=None,
                     last_completed_at=None, last_status_changed_at=None):
     return {
         "id": subject.id, "offense_id": subject.offense_id, "user_id": subject.user_id,
         "progress": subject.progress, "progress_version": subject.progress_version,
+        "review_id": subject.review_parent or subject.id,
+        "managed": bool(collected or subject.review or subject.review_parent or offense.origin != "mock"),
         "completed_at": subject.completed_at, "requested_at": subject.requested_at,
         "first_completed_at": first_completed_at, "last_completed_at": last_completed_at,
         "last_status_changed_at": last_status_changed_at,
@@ -347,6 +358,9 @@ def subject_detail(offense_id: int, key: int, db: DB):
     for row in db.scalars(select(LogRow).filter_by(subject_id=key).order_by(LogRow.sequence)):
         expected = (subject.user_id, subject.user_name)
         if (row.offense_id != offense_id or (row.user_id, row.user_name) != expected
+                or row.payload.get("offense_id", offense_id) != offense_id
+                or row.payload.get("policy_id", subject.policy_id) != subject.policy_id
+                or row.payload.get("service_id", subject.config.get("service_id")) != subject.config.get("service_id")
                 or identify(row.payload, subject.config) != expected
                 or (subject.config.get("pairs") and [row.payload.get("rule_id"), row.payload.get("logsourceid")] not in subject.config["pairs"])):
             raise HTTPException(409, "로그의 대상자 정보가 일치하지 않습니다.")
@@ -356,7 +370,8 @@ def subject_detail(offense_id: int, key: int, db: DB):
                                    (Execution.user_id == subject.user_id) | Execution.user_id.is_(None))
                             .order_by(Execution.id.desc()).limit(10)).all()
     first_completed, last_completed, last_status_changed = progress_dates(db, subject)
-    return {**subject_summary(subject, offense, len(logs)), "executions": executions,
+    collected = db.scalar(select(CollectionRunItem.id).filter_by(offense_id=offense_id).limit(1))
+    return {**subject_summary(subject, offense, len(logs), collected=collected), "executions": executions,
             "first_completed_at": first_completed, "last_completed_at": last_completed,
             "last_status_changed_at": last_status_changed,
             "review_comment": subject.review_comment, "response_text": subject.response_text,

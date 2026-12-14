@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import String, cast, func, or_, select
 
 from ...database import DB
-from ...models import PROGRESS_STATES, Offense, Policy, ProgressHistory, Subject
+from ...models import PROGRESS_STATES, CollectionRunItem, Offense, Policy, ProgressHistory, Subject
 
 router = APIRouter(prefix="/subjects", tags=["소명 진행 상태"])
 KST = timezone(timedelta(hours=9))
@@ -35,12 +35,16 @@ class Change(BaseModel):
 
 
 def current_actor():
-    # 사용자 인증 도입 시 서버의 로그인 사용자로 교체한다.
-    return "로컬 담당자"
+    from ...access import actor
+    return actor.get()
 
 
 @router.patch("/progress")
 def change_progress(data: Change, db: DB):
+    return update_progress(data, db, managed=False)
+
+
+def update_progress(data, db, *, managed):
     versions = {target.id: target.version for target in data.targets}
     if len(versions) != len(data.targets):
         raise HTTPException(422, "선택한 소명 건이 중복됩니다.")
@@ -51,6 +55,13 @@ def change_progress(data: Change, db: DB):
     ).order_by(Subject.id).with_for_update(of=Subject)).all()
     if len(cases) != len(versions) or any(row.progress_version != versions[row.id] for row in cases):
         raise HTTPException(409, "변경되었거나 처리할 수 없는 건이 있습니다. 목록을 새로고침하세요.")
+    # 기존 시연용 경로로 정식 수집 건의 승인·회신 절차를 건너뛸 수 없다.
+    if not managed and (any(row.review or row.review_parent for row in cases)
+            or db.scalar(select(CollectionRunItem.id).where(
+                CollectionRunItem.offense_id.in_([row.offense_id for row in cases])).limit(1))
+            or db.scalar(select(Offense.id).where(Offense.id.in_([row.offense_id for row in cases]),
+                                                    Offense.origin != "mock").limit(1))):
+        raise HTTPException(409, "소명 검토 화면에서 변경하세요.")
     if data.progress == "소명 제외" and not data.reason and any(row.progress != data.progress for row in cases):
         raise HTTPException(422, "소명 제외 사유를 입력하세요.")
 
@@ -136,7 +147,7 @@ def history(db: DB, subject_id: int | None = None, start: date | None = None, en
 def stats(db: DB):
     counts = dict.fromkeys(PROGRESS_STATES, 0)
     rows = db.execute(select(Subject.progress, func.count(Subject.id)).join(Offense)
-                      .where(Offense.status == "수집 완료").group_by(Subject.progress))
+                      .where(Offense.status == "수집 완료", Subject.review_parent.is_(None)).group_by(Subject.progress))
     for state, count in rows:
         counts[state] = count
     total = sum(counts.values())

@@ -34,6 +34,12 @@ async def check(api, kind, **params):
     return result.json()
 
 
+async def preview_ariel(api, **params):
+    result = await api.post(PATH + "ariel/preview", json={"kind": "ariel", "mode": "real", **params})
+    assert result.status_code == 200 and result.headers["cache-control"] == "no-store", result.text
+    return result.json()
+
+
 async def test_settings_modes_ssl_and_secrets(api, application, caplog):
     initial = (await api.get(PATH + "settings")).json()
     assert initial["mode"] == "mock" and initial["verify_ssl"] and not initial["auto_collect"]
@@ -99,6 +105,8 @@ async def test_offense_shape_no_write_or_fallback(api, application, engine):
     assert not (await check(api,"offenses",offense_id=999))["success"]
     with Session(engine) as db:
         assert db.scalar(select(Offense)) is db.scalar(select(Subject)) is None
+    assert (await api.post("offenses/collect")).status_code==409
+    assert (await api.put("integration/settings",json={"mode":"mock"})).is_success
     assert (await api.post("offenses/collect")).json()["added"] == 5
 
 
@@ -133,10 +141,20 @@ async def test_policy_search(api, application, engine, case, caplog):
                   query_mode="user" if by_user else "offense", aql=BY_USER if by_user else EVENTS)
     if case == "syntax":
         policy["aql"] = EVENTS + "; DELETE"
-    assert (await api.put(f"policies/{pid}",json=policy)).status_code == 200
+    saved = await api.put(f"policies/{pid}",json=policy)
+    if case=="syntax":
+        assert saved.status_code==422
+        assert (await api.get("policies")).json()[0]["aql"] != policy["aql"]
+        # 이전 버전에서 잘못 저장된 쿼리도 실행 경계에서 차단해야 한다.
+        from app.models import Extraction
+        with Session(engine) as session, session.begin():
+            session.get(Extraction,pid).aql=policy["aql"]
+    else:
+        assert saved.status_code==200
     if case == "excluded":
         assert (await api.post("exceptions",json=dict(rule_id=3101,reason="시험 제외"))).status_code == 201
     calls = []
+    search_queries = []
     async def handle(req):
         path = req.url.path
         calls.append((req.method,path))
@@ -145,6 +163,7 @@ async def test_policy_search(api, application, engine, case, caplog):
         if path == "/api/ariel/searches":
             assert req.method == "POST"
             query = req.url.params["query_expression"]
+            search_queries.append(query)
             assert " LIMIT 2 START " in query and " STOP " in query
             assert ("'private-demo'" if by_user else "INOFFENSE(9234)") in query
             return httpx.Response(201,json={"search_id":"own-1"})
@@ -166,7 +185,34 @@ async def test_policy_search(api, application, engine, case, caplog):
             return httpx.Response(403,text=SECRET)
         return httpx.Response(200,json={"status":"WAIT" if case=="user" and len(calls)==3 else "COMPLETED"})
     application.state.test_transport = httpx.MockTransport(handle)
-    data = await check(api,"ariel",offense_id=9234,policy_id=pid,user_id="private-demo" if by_user else None)
+    direct = await api.post(PATH + "probe", json=dict(
+        mode="real", kind="ariel", offense_id=9234, policy_id=pid,
+    ))
+    assert direct.status_code == 409 and "미리보기" in direct.text and not calls
+    preview_response = await api.post(PATH + "ariel/preview", json=dict(
+        mode="real", kind="ariel", offense_id=9234, policy_id=pid,
+        user_id="private-demo" if by_user else None,
+    ))
+    if case in ("excluded", "limit", "syntax"):
+        assert preview_response.status_code == 422 and not any(path == "/api/ariel/searches" for _, path in calls)
+        assert len(calls) == 1
+        return
+    assert preview_response.status_code == 200, preview_response.text
+    preview = preview_response.json()
+    assert preview_response.headers["cache-control"] == "no-store"
+    assert preview["max_rows"] == 2 and preview["timeout_seconds"] == min(
+        1 if case == "timeout" else 15, 10)
+    assert " LIMIT 2 START " in preview["query"] and "logsourceid IN (1)" in preview["query"]
+    assert ("'private-demo'" if by_user else "INOFFENSE(9234)") in preview["query"]
+    assert not any(path == "/api/ariel/searches" for _, path in calls)
+    response = await api.post(PATH + "ariel/confirm", json={"preview_id": preview["preview_id"]})
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert search_queries == [preview["query"]]
+    assert response.json()["trace_id"] == response.headers["x-request-id"]
+    data = response.json()
+    calls_after_search = len(calls)
+    repeated = await api.post(PATH + "ariel/confirm", json={"preview_id": preview["preview_id"]})
+    assert repeated.status_code == 409 and len(calls) == calls_after_search
     assert data["success"] == (case in ("offense","user")), data
     from app import diagnostics as log
     rows = log.recent("aql")
@@ -181,10 +227,7 @@ async def test_policy_search(api, application, engine, case, caplog):
     assert all(value not in files for value in ("private-demo","hidden-demo",SECRET,"query_expression","own-1"))
     if data["success"]:
         assert data["subjects"] == 1 and all(m["present"]==1 for m in data["mapping"])
-    if case in ("excluded","limit","syntax"):
-        assert len(calls)==1
-    else:
-        assert calls[-1][0]=="DELETE"
+    assert calls[-1][0]=="DELETE"
     if case in ("timeout","error"):
         assert calls[-2][0]=="POST"
         assert "시간 초과" in data["error"] if case=="timeout" else data["http_status"]==403
@@ -199,6 +242,64 @@ async def test_policy_search(api, application, engine, case, caplog):
     assert "private-demo" not in caplog.text
     with pytest.raises(RemoteError):
         await LiveQRadarClient(Options(**REAL)).cleanup_search("someone-else")
+
+
+async def test_ariel_preview_invalidated_by_policy_settings_and_expiry(api, application):
+    await configure(api)
+    calls = []
+
+    def handle(req):
+        calls.append((req.method, req.url.path))
+        assert req.url.path == "/api/siem/offenses/9234"
+        return httpx.Response(200, json=EVENT)
+
+    application.state.test_transport = httpx.MockTransport(handle)
+
+    async def preview():
+        return await preview_ariel(api, policy_id=1, offense_id=9234)
+
+    first = await preview()
+    policy = (await api.get("policies")).json()[0]
+    policy_id = policy.pop("id")
+    policy["max_rows"] += 1
+    assert (await api.put(f"policies/{policy_id}", json=policy)).status_code == 200
+    changed_policy = await api.post(PATH + "ariel/confirm", json={"preview_id": first["preview_id"]})
+    assert changed_policy.status_code == 409 and "정책 설정이 변경" in changed_policy.text
+
+    second = await preview()
+    assert (await configure(api))["mode"] == "real"
+    changed_settings = await api.post(PATH + "ariel/confirm", json={"preview_id": second["preview_id"]})
+    assert changed_settings.status_code == 409 and "연동 설정이 변경" in changed_settings.text
+
+    third = await preview()
+    application.state.aql_previews[third["preview_id"]]["expires_at"] = 0
+    expired = await api.post(PATH + "ariel/confirm", json={"preview_id": third["preview_id"]})
+    assert expired.status_code == 409 and "만료" in expired.text
+    assert calls == [("GET", "/api/siem/offenses/9234")] * 3
+
+
+async def test_ariel_offense_change_after_preview_blocks_search(api, application):
+    await configure(api)
+    calls = []
+
+    def handle(req):
+        calls.append((req.method, req.url.path))
+        if req.url.path == "/api/siem/offenses/9234":
+            changed = dict(EVENT)
+            if len(calls) > 1:
+                changed["description"] = "changed-demo"
+            return httpx.Response(200, json=changed)
+        pytest.fail(f"unexpected QRadar request: {req.method} {req.url.path}")
+
+    application.state.test_transport = httpx.MockTransport(handle)
+    preview = await preview_ariel(api, policy_id=1, offense_id=9234)
+    response = await api.post(PATH + "ariel/confirm", json={"preview_id": preview["preview_id"]})
+    assert response.status_code == 200 and not response.json()["success"]
+    assert "미리보기 이후" in response.json()["error"]
+    assert calls == [
+        ("GET", "/api/siem/offenses/9234"),
+        ("GET", "/api/siem/offenses/9234"),
+    ]
 
 
 async def test_new_synthetic_system(api):
@@ -220,10 +321,12 @@ async def test_new_synthetic_system(api):
 
 async def test_single_real_search_and_ip_binding(application, api):
     await configure(api)
+    application.state.test_transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json=EVENT)
+    )
+    preview = await preview_ariel(api, policy_id=1, offense_id=9234)
     with application.state.ariel_lock:
-        response = await api.post(PATH + "probe", json=dict(
-            mode="real", kind="ariel", policy_id=1, offense_id=9234,
-        ))
+        response = await api.post(PATH + "ariel/confirm", json={"preview_id": preview["preview_id"]})
         assert response.status_code == 409 and "진행 중" in response.text
     policy = (await api.get("policies")).json()[0]
     policy["aql"] = EVENTS.replace(" START", " AND sourceip = '{{source_ip}}' START")

@@ -18,6 +18,7 @@ OFFENSES = "/api/siem/offenses"
 SOURCES = "/api/config/event_sources/log_source_management/log_sources"
 RULES = "/api/analytics/rules"
 SEARCHES = "/api/ariel/searches"
+PENDING = ("WAIT", "EXECUTE", "SORTING", "WAITING", "RUNNING")
 ERRORS = {401: "인증 실패", 403: "권한 부족", 404: "경로 또는 항목 없음", 429: "요청 한도 초과", 406: "API 버전 또는 응답 형식 불일치",
           422: "요청 형식 또는 AQL 검색 실패"}
 
@@ -33,6 +34,7 @@ class LiveQRadarClient(QRadarClient):
         self.path = ""
         self.http_status = None
         self.owned = set()
+        self.expected_counts = {}
         self.calls = []
         self.failure = None
         # 기본 HTTP 로그에는 AQL이 포함된 요청 URL이 기록될 수 있다.
@@ -47,7 +49,16 @@ class LiveQRadarClient(QRadarClient):
         log.event("qradar_api","BEGIN",**fields)
         code, count = "REQUEST", 0
         try:
-            result = await self._request(method,path,**kwargs)
+            # 기존 검색의 상태·결과 GET만 재시도한다. 생성 POST는 반복하지 않는다.
+            for attempt in range(3):
+                try:
+                    result = await self._request(method,path,**kwargs)
+                    break
+                except RemoteError:
+                    if (attempt==2 or method!="GET" or not path.startswith(SEARCHES+"/")
+                            or self.http_status not in (429,500,502,503,504)):
+                        raise
+                    await asyncio.sleep(0.25 * 2**attempt)
             rows = result.get("events",result) if isinstance(result,dict) else result
             count = len(rows) if isinstance(rows,list) else int(bool(rows))
             code = "OK"
@@ -73,7 +84,7 @@ class LiveQRadarClient(QRadarClient):
     async def _request(self, method, path, *, params=None, offset=0, limit=None, discover=False):
         cfg = self.options
         if cfg is None:
-            raise NotImplementedError("연결 설정이 필요합니다.")
+            raise RemoteError("연결 설정이 필요합니다.")
         self.path, self.http_status = path, None
         if not cfg.base_url or not cfg.token.get_secret_value():
             raise RemoteError("콘솔 주소와 SEC 토큰이 필요합니다.")
@@ -104,7 +115,16 @@ class LiveQRadarClient(QRadarClient):
                         buf.extend(chunk)
                     if not buf and method != "GET":
                         return {}
-                    return json.loads(buf)
+                    data = json.loads(buf)
+                    if limit and (code==206 or response.headers.get("Content-Range")):
+                        import re
+                        match = re.fullmatch(r"items[ =](\d+)-(\d+)/(\d+|\*)",response.headers.get("Content-Range",""),re.I)
+                        rows = data.get("events") if isinstance(data,dict) else data
+                        if not match or not isinstance(rows,list) or int(match[1])!=offset or int(match[2])+1!=offset+len(rows):
+                            raise RemoteError("부분 응답 범위를 검증할 수 없습니다.")
+                        if len(rows)<limit and (match[3]=="*" or int(match[3])!=offset+len(rows)):
+                            raise RemoteError("응답 페이지 미완료")
+                    return data
         except httpx.ConnectTimeout:
             error = RemoteError("연결 시간 초과")
             error.code = "CONNECT_TIMEOUT"
@@ -134,7 +154,7 @@ class LiveQRadarClient(QRadarClient):
 
     async def list_events(self, *, offset=0, limit=None, period=None):
         if self.options is None:
-            raise NotImplementedError("연결 설정이 필요합니다.")
+            raise RemoteError("연결 설정이 필요합니다.")
         n = min(5 if limit is None else limit, self.options.max_rows)
         params = {"sort": "-start_time"}
         if period is not None:
@@ -160,7 +180,7 @@ class LiveQRadarClient(QRadarClient):
 
     async def start_search(self, event_id, aql, **scope):
         # 임의의 문자열을 그대로 외부로 전달하지 않는다.
-        from ..aql import render
+        from ..aql import bounded_query, render
         if not scope.get("plan") or not scope.get("event") or event_id != scope["event"]["id"]:
             raise RemoteError("검증된 정책과 Offense가 필요합니다.")
         plan = scope["plan"]
@@ -173,9 +193,7 @@ class LiveQRadarClient(QRadarClient):
         if rendered != aql or "--" in aql:
             raise RemoteError("허용되지 않은 조회입니다.")
         n = min(self.options.max_rows, plan["max_rows"])
-        before, window = aql.rsplit(" START ", 1)
-        allowed = ", ".join(map(str, selected))
-        bounded = f"{before} AND logsourceid IN ({allowed}) LIMIT {n} START {window}"
+        bounded = bounded_query(aql, selected, n)
         data = await self._call("POST", SEARCHES, params={"query_expression": bounded})
         key = data.get("search_id") if isinstance(data, dict) else None
         if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", key):
@@ -192,12 +210,21 @@ class LiveQRadarClient(QRadarClient):
 
     async def search_status(self, search_id):
         data = await self._call("GET", self._search(search_id))
+        if isinstance(data, dict) and data.get("status") == "COMPLETED" and "record_count" in data:
+            count = data["record_count"]
+            if type(count) is not int or count < 0:
+                raise RemoteError("Ariel 결과 건수 형식 오류")
+            self.expected_counts[search_id] = count
         return data.get("status") if isinstance(data, dict) else "ERROR"
 
     async def search_result(self, search_id, *, offset=0, limit=100):
         limit = min(self.options.max_rows, limit)
         result = await self._call("GET", self._search(search_id) + "/results", offset=offset, limit=limit)
-        return self._rows(result.get("events") if isinstance(result, dict) else None, limit)
+        page = self._rows(result.get("events") if isinstance(result, dict) else None, limit)
+        count = self.expected_counts.get(search_id)
+        if count is not None and len(page.rows) != min(limit, max(count - offset, 0)):
+            raise RemoteError("Ariel 결과 건수 불일치 · 부분 응답")
+        return page
 
     async def cancel_search(self, search_id):
         await self._call("POST", self._search(search_id), params={"status": "CANCELED"})
@@ -205,6 +232,7 @@ class LiveQRadarClient(QRadarClient):
     async def cleanup_search(self, search_id):
         await self._call("DELETE", self._search(search_id))
         self.owned.remove(search_id)
+        self.expected_counts.pop(search_id, None)
 
     async def query_logs(self, *, event_id, aql, **scope):
         key = None
@@ -217,10 +245,14 @@ class LiveQRadarClient(QRadarClient):
                     log.event("aql","SEARCH",state=state,ariel_id=log.search_id(key))
                     if state == "COMPLETED":
                         done = True
-                        return await self.search_result(key, limit=scope["plan"]["max_rows"])
+                        limit = min(scope["plan"]["max_rows"], self.options.max_rows)
+                        page = await self.search_result(key, limit=limit)
+                        if scope.get("stage")=="summary" and len(page.rows) >= limit:
+                            raise RemoteError("조회 상한 초과 · 일부 결과만 반환되었습니다.")
+                        return page
                     if state == "TIMEOUT":
                         raise RemoteError("검색 시간 초과")
-                    if state not in {"WAIT", "EXECUTE", "SORTING", "WAITING", "RUNNING"}:
+                    if state not in PENDING:
                         raise RemoteError("Ariel 검색 실패")
                     await asyncio.sleep(0.5)
         except TimeoutError:

@@ -176,6 +176,10 @@ def read_settings(db: DB, request: Request, response: Response):
 def update_settings(data: ConnectionSettings, db: DB, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     previous = request.app.state.hr_connection
+    if re.search(r"(?i)(password|passwd|pwd|secret|token|username|user|uid)\s*=",data.jdbc_url):
+        raise HTTPException(422,"JDBC URL에 인증정보를 넣지 마세요.")
+    if (data.jdbc_url,data.driver_id,data.username)!=(previous.jdbc_url,previous.driver_id,previous.username):
+        previous=ConnectionSettings()
     if data.clear_password:
         password = SecretStr("")
     elif not data.password.get_secret_value():
@@ -279,8 +283,8 @@ def _record_sync_failure(db, settings: ConnectionSettings, reason: str) -> HRSyn
 
 def _validate_field_mapping(mapping: dict[str, str]) -> None:
     required = {"user_id", "user_name", "email"}
-    if (set(mapping) != required or any(not value.strip() for value in mapping.values())
-            or len(set(mapping.values())) != len(required)):
+    if (not required <= set(mapping) <= required | {"department","position"} or any(not value.strip() for value in mapping.values())
+            or len(set(mapping.values())) != len(mapping)):
         raise HTTPException(422, "사용자 ID, 이름, 이메일에 서로 다른 조회 컬럼을 지정하세요.")
 
 
@@ -346,6 +350,7 @@ def preview_sync(db: DB, request: Request, response: Response):
         db.add(HRStagedEmployee(
             run_id=run.id,
             row_number=row_number,
+            department=mapped.get("department",""), position=mapped.get("position",""),
             user_id=mapped["user_id"],
             user_name=mapped["user_name"],
             email=mapped["email"],
@@ -385,6 +390,11 @@ def confirm_sync(run_id: int, db: DB, request: Request, response: Response):
     if not staged or len(staged) != run.staged_count:
         raise HTTPException(409, "검증된 대기 자료가 없어 반영할 수 없습니다.")
 
+    manual = {e.user_id:e for e in Directory(db).rows if e.manual}
+    if len({e.user_id for e in staged}) != len(staged):
+        raise HTTPException(409, "중복 사번을 확인하세요.")
+    if any(e.user_id in manual and manual[e.user_id].user_name!=e.user_name for e in staged):
+        raise HTTPException(409,"수동 등록 사용자의 이름이 일치하지 않습니다.")
     roster = Roster(columns=dict(run.field_mapping))
     db.add(roster)
     db.flush()
@@ -393,9 +403,10 @@ def confirm_sync(run_id: int, db: DB, request: Request, response: Response):
             roster_id=roster.id,
             user_id=row.user_id,
             user_name=row.user_name,
-            email=row.email,
+            email=row.email, department=row.department, position=row.position,
+            manual=getattr(row,"manual",False),
         )
-        for row in staged
+        for row in [*manual.values(),*(r for r in staged if r.user_id not in manual)]
     )
     db.flush()
     directory = Directory(db)

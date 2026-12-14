@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import { request } from '../api/client'
 import type {
@@ -112,7 +112,7 @@ function Detail({ offense, subject, back, select, changed }: {
         <OffenseFields data={data} busy={action.busy} save={value => action.run(async () => {
           await request('/offenses/' + data.id + '/classification', 'POST', value)
           changed?.()
-          return '분류를 저장했습니다. 재수집으로 범위를 확인하세요.'
+          return '분류를 저장했습니다. 작업 실행 이력에서 해당 건을 재처리하세요.'
         })}/>
         <details open={data.status === '제외'}><summary>처리 이력 {data.history.length}건</summary>
           {data.history.map((h, i) => <div className="history-item" key={i}>{kst(h.created_at)}　{h.status}　{h.reason}</div>)}
@@ -136,10 +136,11 @@ function Detail({ offense, subject, back, select, changed }: {
           <h2>{data.user_name}</h2><span>{data.user_id}</span><Status value={data.status}/>
         </div>
         <p>{data.service} · {data.action} · {data.explanation} · {kst(data.detected_at)}</p>
+        {data.managed ? <Link className="btn" to="/reviews">소명 통합 목록에서 처리</Link> :
         <CaseEditor key={data.id} row={data} saved={() => {
           changed?.()
           void action.run(async () => '소명 정보를 저장했습니다.')
-        }}/>
+        }}/>}
         <Feedback error={action.error} notice={action.notice}/>
         <details><summary>대상자 AQL 조회 결과 ({data.executions.length})</summary>
           {data.executions.map((item, i) => <div className="history-item" key={i}>
@@ -176,7 +177,7 @@ function localDateTime(value: Date) {
   return new Date(value.getTime() + 9 * 3600000).toISOString().slice(0, 16)
 }
 
-function ManualCollection({ refresh }: { refresh: () => void }) {
+export function ManualCollection({ refresh,historyOnly=false }: { refresh: () => void; historyOnly?:boolean }) {
   const [search, setSearch] = useState({ description: '', offense_type: '', offense_source: '', source_id: '', qradar_status: '', limit: '10' })
   const action = useAction()
   const [statusRevision, setStatusRevision] = useState(0)
@@ -244,8 +245,8 @@ function ManualCollection({ refresh }: { refresh: () => void }) {
   const total = currentRun?.scope.offense_ids.length ?? 0
 
   return <>
-    <section className="panel mt-5">
-      <div className="panel-title">
+    <section className={historyOnly ? "panel" : "panel mt-5"}>
+      {!historyOnly && <><div className="panel-title">
         <h2>QRadar 수동 수집 · {selectedMode}</h2>
         <span className="badge waiting">{connection}</span>
       </div>
@@ -269,7 +270,10 @@ function ManualCollection({ refresh }: { refresh: () => void }) {
         <p>미리보기는 연결 상태를 자동 확인하지 않습니다. 선택 후 별도 승인해야 수집을 시작하며, 수집은 현재 선택된 Mock/Real 모드만 사용합니다.</p>
         <p>마지막 수집: {status.data?.last_collection_at
           ? kst(status.data.last_collection_at) : '기록 없음'}</p>
-        <details><summary>수집 이력 · 최근 30회</summary>
+      </div></>}
+      <div className="px-5 pb-4">
+        <details open={historyOnly}><summary>수집 이력 · 최근 30회</summary>
+          {history.data?.length===0 && <p>수집 이력이 없습니다.</p>}
           {history.data?.map(r => <div className="history-item" key={r.id}>
             <button className="text-link" onClick={() => setRunId(r.id)}>{kst(r.created_at)} · {r.mode} · {r.status} · Trace ID {r.trace_id}</button>
           </div>)}
@@ -346,12 +350,12 @@ function ManualCollection({ refresh }: { refresh: () => void }) {
   </>
 }
 
-export function Detections() {
+export function Detections({unclassified=false}:{unclassified?:boolean}) {
   const action = useAction()
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(v => v + 1)
   const [page, setPage] = useState(1)
-  const initial = { description: '', offense_type: '', offense_source: '', qradar_status: '', service_id: '', policy_id: '', status: '', start: '', end: '', source_id: '', user_id: '', offense_id: '' }
+  const initial = { description: '', offense_type: '', offense_source: '', qradar_status: '', service_id: '', policy_id: '', status: unclassified ? '미분류 전체' : '', start: '', end: '', source_id: '', user_id: '', offense_id: '' }
   const [filters, updateFilters] = useState(initial)
   function setFilters(next: typeof initial) { updateFilters(next); setPage(1) }
   const [scenario, setScenario] = useState(false)
@@ -368,7 +372,8 @@ export function Detections() {
     return `신규 ${result.added}건 · 재검토 ${result.reviewed}건 · 기존 유지 ${result.skipped}건`
   }
   return <div className="module">
-    <PageTitle title="탐지 현황">
+    <PageTitle title={unclassified?'미분류 탐지':'Offense 조회 및 수집'}>
+      {!unclassified && <>
       <div className="flex flex-wrap gap-2">
       <button className="btn" onClick={() => {action.clear(); setScenario(true)}}>가상 탐지 생성</button>
       <select aria-label="시연 범위" value={String(extended)} onChange={e => setExtended(e.target.value === 'true')}>
@@ -377,8 +382,9 @@ export function Detections() {
       <button className="btn primary" disabled={action.busy} onClick={() => action.run(collect)}>
         <Download size={16}/>{action.busy ? '수집 중…' : 'Mock QRadar 탐지 수집'}
       </button></div>
+    </>}
     </PageTitle>
-    <ManualCollection refresh={refresh}/>
+    {!unclassified && <ManualCollection refresh={refresh}/>}
     {scenario && <Dialog title="가상 탐지 생성" close={() => setScenario(false)}>
       <form onSubmit={e => {
         e.preventDefault()
@@ -425,7 +431,7 @@ export function Detections() {
             .map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <select aria-label="처리 상태" value={filters.status} onChange={e => setFilters({...filters, status: e.target.value})}>
-          <option value="">전체 상태</option>
+          <option value="">전체 상태</option><option>미분류 전체</option>
           {['수집 완료', '분류 완료', '미매핑', '검토 필요', '비활성', '조회 실패', '결과 없음', '식별 오류', '시간 초과', '재검토', '미분류', '제외'].map(s => <option key={s}>{s}</option>)}
         </select>
         <button className="btn" onClick={() => setFilters({...initial, status: '제외'})}>제외 이력</button>

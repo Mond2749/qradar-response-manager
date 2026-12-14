@@ -53,6 +53,33 @@ def delete_service(key: int, db: DB):
     return {"id": key}
 
 
+def validate_query(db, data):
+    from ...aql import render, QueryError
+    sources = data.source_ids or list(db.scalars(select(LogSource.id).filter_by(service_id=data.service_id)))
+    event = {"id":1, "start_time":"2000-01-01T00:00:00Z", "source_ip":"192.0.2.1"}
+    for stage, query in (("identity", data.identity_aql if data.identity_mode=="custom" else None),
+                         ("logs", data.aql), ("summary", data.summary_aql)):
+        if not query and not (stage=="identity" and data.identity_mode=="custom"):
+            continue
+        try:
+            render(data.model_dump(),event,sources or [1],stage,"demo")
+        except (QueryError, ValueError, KeyError) as exc:
+            raise HTTPException(422, f"{stage} AQL 검증 실패 · {exc}") from None
+
+
+@router.post("/policies/validate")
+def validate_policy(data:PolicyInput, db:DB, key:int|None=None):
+    # 저장과 동일한 매핑·필드·AQL 검증을 실행하고 운영 테이블에는 반영하지 않는다.
+    validate_query(db,data)
+    transaction = db.begin_nested()
+    try:
+        save_policy(db, require(db,Policy,key) if key else Policy(), data)
+        db.flush()
+    finally:
+        transaction.rollback()
+    return {"state":"검증 완료"}
+
+
 @router.get("/policies")
 def policies(db: DB):
     return [policy_data(p, e) for p, e in db.execute(select(Policy, Extraction).join(Extraction).order_by(Policy.id))]
@@ -60,6 +87,8 @@ def policies(db: DB):
 
 @router.post("/policies", status_code=201)
 def add_policy(data: PolicyInput, db: DB):
+    if data.active:
+        validate_query(db,data)
     policy = Policy()
     save_policy(db, policy, data)
     return {"id": policy.id}
@@ -67,7 +96,18 @@ def add_policy(data: PolicyInput, db: DB):
 
 @router.put("/policies/{key}")
 def update_policy(key: int, data: PolicyInput, db: DB):
-    save_policy(db, require(db, Policy, key), data)
+    from ...models import Control
+    from .progress import current_actor
+    from datetime import datetime, timezone
+    record = db.get(Control, f"policy:{key}") or Control(key=f"policy:{key}",data={})
+    policy = require(db, Policy, key)
+    previous = policy_data(policy,db.get(Extraction,key))
+    if data.active:
+        validate_query(db,data)
+    save_policy(db, policy, data)
+    record.data = {"versions":[*record.data.get("versions",[]),{"before":previous,"after":data.model_dump(),
+                   "actor":current_actor(),"time":datetime.now(timezone.utc).isoformat()}]}
+    db.add(record)
     return {"id": key}
 
 

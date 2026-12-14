@@ -95,7 +95,9 @@ async def test_unknown_fields_and_missing_sources(api, application):
         detail = (await api.get("offenses/8181")).json()
         assert detail["raw_json"] == raw and not detail["subjects"]
     raw["log_sources"] = [{"id": "1"}, 2]
-    assert (await confirm(api, await preview(api, 8181), 8181))["counts"]["success"] == 1
+    run = await confirm(api, await preview(api, 8181), 8181)
+    assert run["status"] == "partial" and run["counts"]["failed"] == 1
+    assert run["items"][0]["stages"]["Raw AQL"] == "보류"
     detail = (await api.get("offenses/8181")).json()
     assert detail["source_ids"] == [1, 2] and detail["policy"] == "가상 조회"
     assert detail["status"] == "분류 완료"

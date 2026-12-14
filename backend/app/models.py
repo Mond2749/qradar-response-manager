@@ -30,6 +30,7 @@ class Policy(Base):
     description: Mapped[str] = mapped_column(default="")
     severity: Mapped[str] = mapped_column(default="중간")
     active: Mapped[bool] = mapped_column(default=True)
+    deadline_days: Mapped[int] = mapped_column(default=0, server_default="0")
     description_keywords: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     exclude_keywords: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     keyword_mode: Mapped[str] = mapped_column(default="contains", server_default="contains")
@@ -113,6 +114,9 @@ class Roster(Base):
 class Employee(Base):
     __tablename__ = "employee"
     id: Mapped[int] = mapped_column(primary_key=True)
+    department: Mapped[str] = mapped_column(default="", server_default="")
+    position: Mapped[str] = mapped_column(default="", server_default="")
+    manual: Mapped[bool] = mapped_column(default=False,server_default="false")
     roster_id: Mapped[int] = mapped_column(ForeignKey("roster_import.id"), index=True)
     user_id: Mapped[str]
     user_name: Mapped[str]
@@ -162,6 +166,8 @@ class HRStagedEmployee(Base):
     __table_args__ = (UniqueConstraint("run_id", "row_number", name="uq_hr_staged_employee_row"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("hr_sync_run.id", ondelete="CASCADE"), index=True)
+    department: Mapped[str] = mapped_column(default="",server_default="")
+    position: Mapped[str] = mapped_column(default="",server_default="")
     row_number: Mapped[int]
     user_id: Mapped[str]
     user_name: Mapped[str]
@@ -189,6 +195,8 @@ class Subject(Base):
     email: Mapped[str | None]
     status: Mapped[str]  # 명단 이메일 매핑 결과
     progress: Mapped[str] = mapped_column(default="소명 대기", server_default="소명 대기", index=True)
+    review_parent: Mapped[int | None] = mapped_column(ForeignKey("subject_case.id"), index=True)
+    review: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     progress_version: Mapped[int] = mapped_column(default=0, server_default="0")
     requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -312,6 +320,7 @@ class CollectionRunItem(Base):
     __tablename__ = "collection_run_item"
     __table_args__ = (UniqueConstraint("run_id", "offense_id", name="uq_collection_run_offense"),)
     id: Mapped[int] = mapped_column(primary_key=True)
+    stages: Mapped[dict] = mapped_column(JSON,default=dict,server_default="{}")
     run_id: Mapped[str] = mapped_column(ForeignKey("collection_run.id", ondelete="CASCADE"), index=True)
     offense_id: Mapped[int]
     status: Mapped[str]
@@ -345,6 +354,7 @@ class DocumentTemplate(Base):
     policy_id: Mapped[int | None] = mapped_column(ForeignKey("policy.id"))
     subject_template: Mapped[str] = mapped_column(default="", server_default="")
     body_template: Mapped[str] = mapped_column(default="", server_default="")
+    options: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     columns: Mapped[list] = mapped_column(JSON, default=list)
     active: Mapped[bool] = mapped_column(default=True, server_default="true", index=True)
     version: Mapped[int] = mapped_column(default=1, server_default="1")
@@ -365,3 +375,27 @@ class TemplateRevision(Base):
 class DemoVersion(Base):
     __tablename__ = "demo_version"
     id: Mapped[int] = mapped_column(primary_key=True)
+
+
+class Dispatch(Base):
+    __tablename__ = "mail_dispatch"
+    __table_args__ = (UniqueConstraint("subject_id", "version", name="uq_mail_version"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subject_case.id"))
+    version: Mapped[int]
+    state: Mapped[str]
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    attachment: Mapped[bytes] = mapped_column(deferred=True)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Control(Base):
+    __tablename__ = "rc_control"
+    key: Mapped[str] = mapped_column(primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)
+
+
+class Audit(Base):
+    __tablename__ = "rc_audit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON)

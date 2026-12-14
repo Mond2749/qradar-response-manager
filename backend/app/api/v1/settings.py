@@ -69,7 +69,7 @@ def bulk_mapping(data: BulkMapping, db: DB):
 
 @router.post("/sync/{kind}")
 def synchronize(kind: Literal["rules", "sources"], db: DB, request: Request):
-    if request.app.state.empty_profile:
+    if request.app.state.empty_profile or request.app.state.connection.mode != "mock":
         raise HTTPException(409, "Mock 동기화는 별도의 시연 DB에서 실행하세요.")
     client = request.app.state.qradar
     records = asyncio.run(client.list_rules() if kind == "rules" else client.list_sources())
@@ -140,7 +140,7 @@ class Trial(BaseModel):
 
 @router.post("/aql/{operation}")
 def trial(operation: Literal["preview", "test"], data: Trial, request: Request, db: DB):
-    if request.app.state.connection.mode != "mock":
+    if request.app.state.empty_profile or request.app.state.connection.mode != "mock":
         raise HTTPException(409, "직접 실행은 Mock 전용입니다. Real은 연동 설정의 승인 절차를 사용하세요.")
     client = request.app.state.qradar
     raw = asyncio.run(client.get_event(data.offense_id))

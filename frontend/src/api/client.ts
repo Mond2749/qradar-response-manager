@@ -7,7 +7,7 @@ export async function request<T = unknown>(path: string, method = 'GET', data?: 
   const multipart = data instanceof FormData
   const response = await fetch(baseUrl + path, {
     method,
-    headers: multipart || !data ? {} : { 'Content-Type': 'application/json' },
+    headers: { 'X-QRM':'1', ...(!multipart && data ? { 'Content-Type': 'application/json' } : {}) },
     body: multipart ? data : JSON.stringify(data),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     cache: 'no-store',
@@ -15,9 +15,12 @@ export async function request<T = unknown>(path: string, method = 'GET', data?: 
     if (!signal?.aborted) window.dispatchEvent(new Event('qrm-fetch-error'))
     throw error
   })
+  if(response.status===401 && !path.startsWith('/access/')) location.reload()
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    const detail = error?.detail || `API 요청 실패 (${response.status})`
+    const detail = Array.isArray(error?.detail)
+      ? '입력한 값의 형식과 허용 범위를 확인하세요.'
+      : error?.detail || `API 요청 실패 (${response.status})`
     const traceId = response.headers.get('X-Request-ID')
     throw new Error(traceId ? `${detail} · Trace ID ${traceId}` : detail)
   }
@@ -29,8 +32,8 @@ export async function checkHealth(signal: AbortSignal) {
   return typeof data === 'object' && data !== null && 'status' in data && data.status === 'ok'
 }
 
-export async function downloadFile(path: string, filename: string) {
-  const response = await fetch(baseUrl + path, {cache:'no-store', signal:AbortSignal.timeout(30000)}).catch(error => {
+export async function downloadFile(path: string, filename: string, data?:unknown) {
+  const response = await fetch(baseUrl + path, {cache:'no-store',signal:AbortSignal.timeout(30000),method:data?'POST':'GET',headers:data?{'Content-Type':'application/json','X-QRM':'1'}:{},body:data?JSON.stringify(data):undefined}).catch(error => {
     window.dispatchEvent(new Event('qrm-fetch-error'))
     throw error
   })

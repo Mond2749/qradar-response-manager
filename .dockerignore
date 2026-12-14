@@ -1,0 +1,12 @@
+**
+!backend/app/**
+!backend/migrations/**
+!backend/requirements.txt
+!backend/alembic.ini
+!backend/jdbc/Worker.java
+!frontend/dist/**
+**/__pycache__/**
+**/.env*
+**/*.key
+**/*.pem
+**/*.log

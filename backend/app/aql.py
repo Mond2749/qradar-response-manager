@@ -31,6 +31,12 @@ def checked_id(value):
 
 
 def render(config, event, sources, stage, user=None, start=None, end=None):
+    if stage == "summary":
+        from .mock_query import projection, summary_spec
+        spec, _, _ = summary_spec(config, " ".join(config["summary_aql"].split()))
+        raw = {**config, "query_mode":"offense", "aql":"SELECT * FROM events WHERE " + spec[2] + " " + WINDOW}
+        query, selected, uid, start, end = render(raw, event, sources, "logs", user, start, end)
+        return projection(spec, query), selected, uid, start, end
     template = config["aql"] if stage == "logs" else (
         config["identity_aql"] if config["identity_mode"] == "custom" else EVENTS
     )
@@ -99,7 +105,22 @@ def render(config, event, sources, stage, user=None, start=None, end=None):
     result = re.sub(r"{{(\w+)}}", substitute, text)
     if "{" in result or "}" in result:
         raise QueryError("잘못된 변수입니다.")
+    if not scoped:
+        before, _, window = result.rpartition(" START ")
+        result = f"{before} AND INOFFENSE({event['id']}) START {window}"
     return result, sorted(selected), values.get("user_id"), start, end
+
+
+def bounded_query(query, sources, limit):
+    if not sources or any(type(source) is not int or source <= 0 for source in sources):
+        raise QueryError("로그소스 ID를 확인하세요.")
+    if type(limit) is not int or limit <= 0:
+        raise QueryError("조회 건수 제한을 확인하세요.")
+    before, separator, window = query.rpartition(" START ")
+    if not separator or " STOP " not in window:
+        raise QueryError("AQL 조회 기간을 확인하세요.")
+    before, sep, groups = before.partition(" GROUP BY ")
+    return f"{before} AND logsourceid IN ({', '.join(map(str, sources))}){sep}{groups} LIMIT {limit} START {window}"
 
 
 async def execute(db, client, config, event, sources, rules, stage="logs", user=None,
@@ -114,7 +135,7 @@ async def execute(db, client, config, event, sources, rules, stage="logs", user=
 
 async def _execute(db,client,config,event,sources,rules,stage,user,start,end,preview,test):
     from . import diagnostics as log
-    from .qradar.live import RemoteError
+    from .qradar.live import PENDING, RemoteError
     began = monotonic()
     key = None
     if not preview:
@@ -125,35 +146,73 @@ async def _execute(db,client,config,event,sources,rules,stage,user,start,end,pre
     try:
         query, selected, uid, start, end = render(config, event, sources, stage, user, start, end)
         if not preview:
-            async with asyncio.timeout(config["timeout"]):
+            timeout = min(config["timeout"],getattr(getattr(client,"options",None),"search_timeout",120))
+            async with asyncio.timeout(timeout):
                 key = await client.start_search(
                     event["id"], query, user_id=uid, source_ids=selected, rule_ids=rules,
                     start=start, end=end, anchor=event["start_time"], plan=config, event=event, stage=stage,
                 )
-                while (state := await client.search_status(key)) in ("WAITING", "RUNNING"):
-                    await asyncio.sleep(0.01)
+                while (state := await client.search_status(key)) in PENDING:
+                    await asyncio.sleep(0.5 if getattr(client, "options", None) else 0.01)
                 if state == "TIMEOUT":
                     raise TimeoutError
                 if state != "COMPLETED":
                     raise QueryError("조회 실패")
+                size = min(100, getattr(getattr(client,"options",None),"max_rows",2))
                 while True:
-                    page = await client.search_result(key, offset=len(rows), limit=2)
+                    page = await client.search_result(key, offset=len(rows), limit=size)
                     if page.state != "complete":
                         raise QueryError("조회 실패")
                     if len(rows) + len(page.rows) > config["max_rows"]:
                         raise QueryError("최대 결과 건수 초과")
-                    source_field = config.get("field_mapping", {}).get("logsource_id", "logsourceid")
+                    mapping = config.get("field_mapping", {})
+                    source_field = mapping.get("logsource_id", "logsourceid")
+                    real = getattr(getattr(client, "options", None), "mode", None) == "real"
                     for row in page.rows:
                         source_id = row.get(source_field)
                         if isinstance(source_id, str) and source_id.isdecimal():
                             source_id = int(source_id)
+                        if real:
+                            # 서버가 재검증한 INOFFENSE + 로그소스 조건 안에서만 생략된 메타데이터를 허용한다.
+                            if (row.get("offense_id", event["id"]) != event["id"]
+                                    or (source_field in row and (type(source_id) is not int or source_id not in selected))
+                                    or ("logsourceid" in row and str(row["logsourceid"]) != str(source_id))
+                                    or ("rule_id" in row and row["rule_id"] not in rules)):
+                                raise QueryError("대상자 또는 탐지 범위 불일치")
+                            if stage == "identity":
+                                checked_id(row.get(config["user_id_field"]))
+                                rows.append(row)
+                                continue
+                            row = {**row, "offense_id": event["id"]}
+                            if not rules and not event["rules"] and [None, source_id] in config.get("pairs", []):
+                                row["rule_id"] = None
+                            if "rule_id" not in row:
+                                candidates = [r["id"] for r in event["rules"] if r["source_id"] in (None, source_id)]
+                                if len(candidates) != 1 or candidates[0] not in rules:
+                                    raise QueryError("원본 룰 범위를 확인할 수 없습니다.")
+                                row["rule_id"] = candidates[0]
                         if (row.get("offense_id") != event["id"] or source_id not in selected
-                                or row.get("rule_id") not in rules
+                                or (row.get("rule_id") not in rules and not (
+                                    real and not rules and row.get("rule_id") is None
+                                    and [None, source_id] in config.get("pairs", [])))
                                 or (uid and (row.get("user_id") not in (None, uid)
                                              or row.get(config["user_id_field"]) != uid))):
                             raise QueryError("대상자 또는 탐지 범위 불일치")
+                        if stage=="logs" and real and not test:
+                            device=row.get(mapping.get("event_time") or "devicetime")
+                            try:
+                                if type(device) not in (int,float) or device<=0:
+                                    raise ValueError
+                                instant=datetime.fromtimestamp(device/1000,timezone.utc)
+                                if not start<=instant<=end:
+                                    raise ValueError
+                            except (ValueError,OverflowError,OSError):
+                                raise QueryError("devicetime 누락 또는 기간 오류") from None
                         rows.append({**row, "logsourceid": source_id})
-                    if len(page.rows) < 2:
+                    options = getattr(client,"options",None)
+                    if options and options.mode=="real" and len(rows)>=min(options.max_rows,config["max_rows"]):
+                        raise QueryError("조회 상한 도달 · 전체 결과 확인 필요")
+                    if len(page.rows) < size:
                         break
     except (QueryError, RemoteError, TimeoutError, KeyError) as error:
         message = str(error)

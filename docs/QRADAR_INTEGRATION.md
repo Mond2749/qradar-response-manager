@@ -1,5 +1,15 @@
 # QRadar 연동 시험 안내 · STEP 3-1 / STEP 4
 
+## v1.0.0-rc.1
+
+QRadar 7.5.0 UP14, API 27.0이 검증 대상이다. 실제 콘솔은 미검증이다. Real GUI 주소는 QRM_QRADAR_HOSTS의 허용 호스트와 TLS 검증이 필요하다. 연결 실패 시 Mock 전환은 없다.
+
+Offense 조회는 start_time을 사용한다. 동일 ID는 예약 수집에서 제외하므로 뒤에 추가된 이벤트와 상태 변경을 자동 반영하지 않는다. 원격 Offense 상태를 변경하지 않는다. 실제 Raw 수집은 devicetime 밀리초 누락·기간 이탈을 오류로 처리한다. 서버 측 START/STOP 의미와 필드 타입은 현장 확인 대상이다.
+
+지원하는 SELECT 하위 문법만 허용한다. aggregation의 raw_schema·summary_schema는 key, label, format(text, number, kst), required를 가진 배열이다. Summary에는 식별자와 GROUP BY가 필요하다. 여러 Offense의 집계값을 합산하지 않는다. 공유 로그소스의 정책 범위가 모호하면 요약을 보류한다.
+
+## 이전 단계 기록
+
 **현재 확인 범위**는 Mock, 합성 HTTP 응답, 로컬 격리 테스트다. 운영 콘솔의 통신, 권한, 지원 버전과 필드 호환성은 승인된 현장 시험이 필요하다. 상단 API 상태는 로컬 FastAPI의 상태이며 QRadar 연결 여부를 나타내지 않는다. STEP 4에서 탐지 현황의 명시적 승인 기반 수동 수집 경로를 구현했다. 탐지 수집의 기존 Mock 경로와 소명 처리는 계속 가상 데이터를 사용한다.
 
 **이 저장소의 현재 검증에서는 실제 QRadar에 접속하지 않았다.** Real 수집 경로는 모의 HTTP 응답으로만 검증되었으며 운영 환경의 호환성은 미확인이다. STEP 5에서 메일·요약·Excel 템플릿, 대상자별 미리보기와 XLSX 다운로드를 구현했지만 승인과 실제 발송은 구현하지 않았다.
@@ -122,9 +132,11 @@ START '{{start_time}}' STOP '{{end_time}}'
 ```
 
 1. 기간, 최대 결과, 타임아웃을 작게 설정한다. 단일 소스는 `logsourceid = {{logsource_id}}`, 출발지 조건은 `AND sourceip = '{{source_ip}}'`를 사용할 수 있다. 허용 문법은 [STEP 3](STEP3.md)의 제한된 SELECT다. 기간과 건수는 서버가 검사하며 LIMIT는 직접 넣지 않는다.
-2. **API 연동 설정 → Ariel 검색**에서 두 방식 모두 Offense ID와 연결된 활성 정책을 선택한다. 사용자 방식에서만 User ID를 지정하고 필요 시 출발지 IP를 입력한다. 사용자 방식도 Offense 상세로 기준 시간과 허용 소스를 확인한다. 정책 기간이 연동 상한을 넘으면 실행을 차단한다. 기존 시간 창은 Offense 시작 시각 직전 정책 기간부터 시작 시각까지다. UTC로 렌더링하므로 콘솔 시간대, 이벤트 발생 시각과 STOP 경계 포함 여부를 확인한다.
-3. **Real 테스트 실행** 시 백엔드 프로세스당 한 번에 한 건만 검색한다. 출발지 IP는 영역 식별자를 제외한 IPv4 또는 IPv6 주소만 받는다. 서버는 허용 로그소스와 두 설정 중 작은 결과 한도를 적용한다. [검색 생성](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-POST.html) 후 [상태 확인](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-GET.html)을 반복한다. 완료되면 [결과](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-results-GET.html)를 조회한다. 미완료 검색은 [취소](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-POST.html)를 시도하고 이번 요청이 생성한 검색만 [정리](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-DELETE.html)한다. QRadar 운영 설정이나 Offense 상태를 변경하는 경로는 없다.
-4. 응답 필드, 마스킹된 구조, 매핑별 값이 있는 행 수와 검증 결과를 확인한다. 사용자 ID·이름 누락, 같은 ID의 이름 충돌, 요청 사용자 불일치와 범위 밖 소스는 실패 처리한다. 실패 시 열 이름을 확인해 정책을 수정한다. Offense 방식에서는 복수 사용자를 구분해 인원수만 센다. **이 연동 설정의 진단용 Ariel 검색**은 소명 대상이나 원본 로그를 저장하지 않으며, 실제 저장이 필요한 업무 수집은 위의 STEP 4 절차에서만 실행한다.
+2. **API 연동 설정 → Ariel 검색**에서 두 방식 모두 Offense ID와 연결된 활성 정책을 선택한다. 사용자 방식에서만 User ID를 지정하고 필요 시 출발지 IP를 입력한다. 사용자 방식도 Offense 상세로 기준 시간과 허용 소스를 확인한다. 정책 기간이 연동 상한을 넘으면 미리보기를 거부한다. 기본 시간 창은 Offense 시작 시각 직전 정책 기간부터 시작 시각까지다. UTC로 렌더링하므로 콘솔 시간대, 이벤트 발생 시각과 STOP 경계 포함 여부를 확인한다.
+3. **AQL 미리보기**를 누르면 Offense와 정책을 읽고 AQL 검색은 실행하지 않는다. 화면에 Offense·정책·룰, 사용자·출발지 IP, 허용 Log Source ID, UTC 시작·종료 시각, 결과 제한, Timeout과 최종 실행 AQL을 표시한다. AQL에는 서버가 강제하는 허용 로그소스 조건과 `LIMIT`가 포함된다. 미리보기 토큰은 프로세스 메모리에만 보관되고 2분 후 만료된다.
+4. 범위와 쿼리를 직접 검토한 뒤 체크박스에 동의하고 **승인하고 Ariel 검색 실행**을 눌러야 한다. 확인 시 연결 설정과 정책 전체, Offense 룰·로그소스·발생 시각·분류 입력 및 렌더링 결과를 다시 비교한다. 하나라도 바뀌었거나 토큰이 만료·재사용되면 검색을 거부하며, 새 미리보기가 필요하다. 기존 `/integration/probe`의 Ariel 직접 실행은 차단되어 있다.
+5. 승인된 요청만 백엔드 프로세스당 한 번에 한 건 실행한다. 서버는 미리보기와 동일한 AQL을 [검색 생성](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-POST.html)에 전달하고 [상태 확인](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-GET.html)을 반복한다. 완료되면 [결과](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-results-GET.html)를 조회한다. 미완료 검색은 [취소](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-POST.html)를 시도하고 이번 요청이 생성한 검색만 [정리](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-DELETE.html)한다. QRadar 운영 설정이나 Offense 상태를 변경하는 경로는 없다.
+6. 응답 필드, 마스킹된 구조, 매핑별 값이 있는 행 수와 검증 결과를 확인한다. 사용자 ID·이름 누락, 같은 ID의 이름 충돌, 요청 사용자 불일치와 범위 밖 소스는 실패 처리한다. 실패 시 열 이름을 확인해 정책을 수정한다. Offense 방식에서는 복수 사용자를 구분해 인원수만 센다. **이 연동 설정의 진단용 Ariel 검색**은 소명 대상이나 원본 로그를 저장하지 않으며, 실제 저장이 필요한 업무 수집은 위의 STEP 4 절차에서만 실행한다.
 
 ## 6. 진단 결과 내보내기
 
@@ -154,7 +166,9 @@ START '{{start_time}}' STOP '{{end_time}}'
 | 경로 | 용도 |
 | --- | --- |
 | GET / PUT `/api/v1/integration/settings` | 공개 가능한 설정 조회 및 프로세스 내 설정 적용 |
-| POST `/api/v1/integration/probe` | `mode`와 `kind`(auth, offenses, sources, rules, ariel)별 수동 시험 |
+| POST `/api/v1/integration/probe` | `mode`와 `kind`(auth, offenses, sources, rules)별 진단. Ariel 직접 실행은 거부 |
+| POST `/api/v1/integration/ariel/preview` | Offense·정책을 확인하고 실행 AQL·대상·범위 미리보기. 검색은 실행하지 않음 |
+| POST `/api/v1/integration/ariel/confirm` | 만료·일회성 미리보기를 재검증하고 명시적으로 승인된 Ariel 검색 실행 |
 | POST `/api/v1/integration/register` | 해당 페이지에서 선택한 신규 룰 또는 로그소스만 등록 |
 | POST `/api/v1/offenses/scenario` | 등록한 룰과 소스로 가상 Offense 한 건 생성 |
 | POST `/api/v1/collection/preview` | Offense 미리보기 및 분류. 업무 데이터 저장 없이 일회용 미리보기 기록만 생성 |

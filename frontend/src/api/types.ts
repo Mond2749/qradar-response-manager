@@ -33,6 +33,7 @@ export interface Policy {
   keyword_mode: 'contains' | 'exact'
   keyword_logic: 'AND' | 'OR'
   summary_aql: string
+  deadline_days?: number
   summary_fields: string[]
   keywords: string[]
   aql: string
@@ -85,6 +86,8 @@ export interface ProgressRecord {
 }
 export interface Subject extends Employee {
   progress: Progress
+  review_id?: number
+  managed?: boolean
   progress_version: number
   completed_at: string | null
   requested_at: string | null
@@ -140,7 +143,8 @@ export type SubjectDetail = Subject & Logs & {
   exclusion_reason: string
 }
 export type TemplateKind = 'mail' | 'summary' | 'excel'
-export interface TemplateColumn { label: string; variable: string }
+export interface TemplateColumn { label: string; variable: string; format?: string; width?: number }
+export interface ExcelOptions { filename: string; sheet: string; header: boolean; filter: boolean }
 export interface DocumentTemplate {
   id: number
   kind: TemplateKind
@@ -149,6 +153,7 @@ export interface DocumentTemplate {
   policy_id: number | null
   subject_template: string
   body_template: string
+  options?: Partial<ExcelOptions> & {heading?:string; intro?:string; signature?:string}
   columns: TemplateColumn[]
   active: boolean
   version: number
@@ -165,7 +170,7 @@ export interface MaterialsPreview {
   recipient: string
   email: { template: string; version: number; subject: string; body_html: string }
   summary: { template: string; version: number; text: string }
-  excel: { template: string; version: number; headers: string[]; rows: unknown[][]; row_count: number; truncated: boolean }
+  excel: { filename?: string; template: string; version: number; headers: string[]; rows: unknown[][]; row_count: number; truncated: boolean }
   generated_at: string
 }
 export interface HistoryRow { created_at: string; status: string; reason: string }

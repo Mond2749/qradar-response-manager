@@ -1,5 +1,13 @@
 # 데이터베이스 설계
 
+## v1.0.0-rc.1
+
+Alembic head f101ace11a01. subject_case의 review JSON은 검토 버전, 연결 관계, 개인별 초안과 회차별 변경 이력을 관리한다. mail_dispatch는 대상 키·승인 버전 고유 제약, 승인 스냅샷과 BYTEA 첨부, 결과를 보존한다. DB 덤프 하나에 첨부도 포함된다.
+
+rc_control은 계정별 salt와 scrypt 해시, 정책 변경 버전, 보존 기준, 마지막 완료 구간과 예약 상태를 저장한다. rc_audit에는 관리 API의 변경 시도 시각·계정·경로·결과를 남긴다. PostgreSQL 트리거가 일반 UPDATE·DELETE·TRUNCATE를 거부한다. DB 소유자의 우회까지 막는 외부 불변 저장소는 별도 과제다.
+
+## 이전 단계 기록
+
 이 문서는 전체 단계의 **논리 모델 제안**이다. STEP 3에서 실제로 적용한 [초기 마이그레이션](../backend/migrations/versions/79f06bde98f4_mock_collection_and_policy_management.py)과 [현재 테이블 및 논리 모델 대응 관계](STEP3.md)를 함께 참고한다. 승인과 발송 관련 엔터티는 후속 구현 대상이다.
 
 ## STEP 6 Offense 보존

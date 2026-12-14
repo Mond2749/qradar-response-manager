@@ -1,6 +1,7 @@
 import {
-  Stethoscope, Database, ShieldOff, Activity, Blocks, ClipboardCheck, FileClock, FileSpreadsheet, FileText, History,
-  LayoutDashboard, ListFilter, Mail, Network, Plug, Send, ShieldCheck, Users,
+  Stethoscope, Database, ShieldOff, Activity, Blocks, ClipboardCheck, FileClock, FileSpreadsheet, History,
+  LayoutDashboard, ListFilter, Mail, Network, Plug, Send, ShieldCheck, Users, Inbox, MailCheck, MailPlus,
+  UserCog, CalendarClock, CircleHelp, ClipboardList, ListChecks, Server, Archive, Search,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -8,36 +9,67 @@ export type MenuItem = {
   label: string
   path: string
   icon: LucideIcon
-  description: string
-  columns?: string[]
+  stage?: string
 }
 
-export const groups: { title: string; items: MenuItem[] }[] = [
-  { title: '업무 관리', items: [
-    { label: '대시보드', path: '/', icon: LayoutDashboard, description: '탐지 및 소명 처리 현황' },
-    { label: '탐지 현황', path: '/detections', icon: Activity, description: '서비스별 탐지 내역과 소명 처리 상태를 확인합니다.' },
-    { label: '소명 처리', path: '/responses', icon: ClipboardCheck, description: '소명 상태와 개별 검토 의견을 관리합니다.' },
-    { label: '소명 이력', path: '/history', icon: History, description: '상태 변경과 담당자 검토 이력을 확인합니다.' },
-  ] },
-  { title: '정책 관리', items: [
-    { label: '업무 시스템 관리', path: '/services', icon: Blocks, description: '탐지 정책을 적용할 서비스를 관리합니다.', columns: ['서비스명', '연결 정책', '사용 상태'] },
-    { label: '로그소스 관리', path: '/sources', icon: Database, description: '시스템과 행위 유형 연결' },
-    { label: '탐지 예외 관리', path: '/exceptions', icon: ShieldOff, description: '자동 처리 제외 조건' },
-    { label: '탐지 정책 관리', path: '/policies', icon: ShieldCheck, description: '서비스별 탐지 정책과 적용 상태를 관리합니다.', columns: ['탐지 정책', '서비스', '연결 룰', '사용 상태'] },
-    { label: 'QRadar 룰 매핑', path: '/rules', icon: Network, description: 'QRadar 룰과 정책의 연결 상태를 확인합니다.', columns: ['QRadar 룰', '서비스', '탐지 정책', '매핑 상태'] },
-    { label: '로그 추출 설정', path: '/extraction', icon: ListFilter, description: '정책별 AQL과 필드 매핑, 집계 조건을 관리합니다.', columns: ['탐지 정책', 'AQL', '필드 매핑', '집계 조건'] },
-  ] },
-  { title: '템플릿 관리', items: [
-    { label: '메일 템플릿', path: '/templates/mail', icon: Mail, description: '소명 요청 메일의 제목과 본문 양식을 관리합니다.' },
-    { label: '요약 템플릿', path: '/templates/summary', icon: FileText, description: '메일에 포함할 요약표 양식을 관리합니다.' },
-    { label: 'Excel 템플릿', path: '/templates/excel', icon: FileSpreadsheet, description: '대상자별 상세자료의 Excel 양식을 관리합니다.' },
-  ] },
-  { title: '시스템 관리', items: [
-    { label: '임직원 명단', path: '/employees', icon: Users, description: '명단 파일과 수신자 매핑 정보를 관리합니다.', columns: ['명단 파일', '등록 일시', '매핑 상태'] },
-    { label: '인사정보 연동', path: '/hr-integration', icon: Database, description: '승인된 JDBC Driver와 인사정보 조회 설정을 관리합니다.' },
-    { label: 'API 연동 설정', path: '/integrations', icon: Plug, description: 'Mock 및 Real 연결 설정과 수동 API 테스트', columns: ['연동 대상', '방식', '상태'] },
-    { label: '메일 발송 설정', path: '/delivery', icon: Send, description: '현재 개발 환경에서는 메일을 발송할 수 없습니다.', columns: ['발송 방식', '사용 상태'] },
-    { label: '시스템 진단 및 로그', path: '/diagnostics', icon: Stethoscope, description: '실행 상태와 마스킹된 로그 조회' },
-    { label: '감사 로그', path: '/audit', icon: FileClock, description: '담당자의 작업과 처리 결과를 확인합니다.', columns: ['처리 일시', '처리자', '작업', '처리 결과'] },
-  ] },
+export const stages: MenuItem[] = [
+  {label:'소명 검토 대기', path:'/reviews/pending', icon:ClipboardCheck, stage:'검토 대기'},
+  {label:'메일 작성', path:'/reviews/compose', icon:MailPlus, stage:'메일 작성'},
+  {label:'발송 대기', path:'/reviews/ready', icon:Send, stage:'발송 대기'},
+  {label:'소명 진행', path:'/reviews/sent', icon:Inbox, stage:'소명 진행'},
+  {label:'회신 완료', path:'/reviews/replied', icon:MailCheck, stage:'회신 완료'},
+  {label:'소명 완료', path:'/reviews/completed', icon:ListChecks, stage:'소명 완료'},
+  {label:'소명 제외', path:'/reviews/excluded', icon:ShieldOff, stage:'제외'},
 ]
+
+export const groups: {title:string; items:MenuItem[]}[] = [
+  {title:'대시보드',items:[
+    {label:'소명 업무 현황',path:'/',icon:LayoutDashboard},
+    {label:'서비스 상태',path:'/status',icon:Activity},
+  ]},
+  {title:'탐지 관리',items:[
+    {label:'Offense 조회 및 수집',path:'/detections',icon:Search},
+    {label:'미분류 탐지',path:'/unclassified',icon:CircleHelp},
+    {label:'AQL 테스트',path:'/extraction',icon:ListFilter},
+    {label:'수집 이력',path:'/collections',icon:History},
+  ]},
+  {title:'소명 관리',items:[
+    {label:'소명 통합 목록',path:'/reviews',icon:ClipboardCheck,stage:'검토 대기'},
+    {label:'전체 소명 이력',path:'/history',icon:History},
+    {label:'메일 발송 이력',path:'/mail-history',icon:FileClock},
+  ]},
+  {title:'정책 및 템플릿',items:[
+    {label:'탐지 정책 관리',path:'/policies',icon:ShieldCheck},
+    {label:'메일 템플릿',path:'/templates/mail',icon:Mail},
+    {label:'Excel 템플릿',path:'/templates/excel',icon:FileSpreadsheet},
+  ]},
+  {title:'환경 설정',items:[
+    {label:'QRadar 연결',path:'/integrations',icon:Plug},
+    {label:'시스템 관리',path:'/services',icon:Blocks},
+    {label:'사용자 정보',path:'/employees',icon:Users},
+    {label:'로그소스 관리',path:'/sources',icon:Database},
+    {label:'SMTP 설정',path:'/delivery',icon:Mail},
+    {label:'JDBC 설정',path:'/hr-integration',icon:Database},
+    {label:'자동 수집 설정',path:'/schedule',icon:CalendarClock},
+  ]},
+  {title:'운영 관리',items:[
+    {label:'서비스 및 리소스 상태',path:'/operations',icon:Server},
+    {label:'작업 실행 이력',path:'/jobs',icon:ClipboardList},
+    {label:'관리자 및 권한',path:'/accounts',icon:UserCog},
+    {label:'시스템 진단 및 로그',path:'/diagnostics',icon:Stethoscope},
+    {label:'감사 로그',path:'/audit',icon:FileClock},
+    {label:'백업 및 복구',path:'/backup',icon:Archive},
+  ]},
+]
+
+// 이전 즐겨찾기와 화면 내 바로가기도 유지한다.
+export const secondary = [
+  ...stages.map(item=>({...item,parent:'/reviews'})),
+  {label:'전체 · 상세 검색',path:'/reviews/all',stage:'전체',icon:ClipboardCheck,parent:'/reviews'},
+  {label:'전송 확인 필요',path:'/reviews/uncertain',stage:'전송 확인 필요',icon:CircleHelp,parent:'/reviews'},
+  {label:'기존 처리',path:'/reviews/legacy',stage:'기존 처리',icon:History,parent:'/reviews'},
+  {label:'탐지 예외 관리',path:'/exceptions',icon:ShieldOff,parent:'/policies'},
+  {label:'QRadar 룰 매핑',path:'/rules',icon:Network,parent:'/policies'},
+  {label:'요약 템플릿',path:'/templates/summary',icon:Mail,parent:'/templates/mail'},
+]
+export const routes: MenuItem[] = [...groups.flatMap(group => group.items), ...secondary]
