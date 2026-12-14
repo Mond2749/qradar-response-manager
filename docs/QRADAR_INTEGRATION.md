@@ -1,10 +1,59 @@
-# STEP 3-1 · QRadar 연동 시험 안내
+# QRadar 연동 시험 안내 · STEP 3-1 / STEP 4
 
-**현재 확인 범위**는 Mock, 합성 HTTP 응답, 로컬 Docker Compose다. 운영 콘솔의 통신, 권한, 지원 버전과 필드 호환성은 현장 시험이 필요하다. [API 연동 설정](http://127.0.0.1:5173/integrations)에서만 Real 요청을 수동으로 실행한다. 상단 API 상태는 로컬 FastAPI의 상태다. 탐지 수집, 정책 편집 화면의 Mock 실행과 소명 처리는 계속 가상 데이터를 사용한다.
+## v1.0.0-rc.1
 
-**이 저장소의 현재 검증에서는 실제 QRadar에 접속하지 않았다.** Real 모드의 수동 진단은 실제 수집 파이프라인이 아니다. 실제 Offense 수집은 STEP 3-2 미완료 작업이며, 메일 템플릿·Excel 산출·검토/승인·발송 기능도 구현되지 않았다.
+QRadar 7.5.0 UP14, API 27.0이 검증 대상이다. 실제 콘솔은 미검증이다. Real GUI 주소는 QRM_QRADAR_HOSTS의 허용 호스트와 TLS 검증이 필요하다. 연결 실패 시 Mock 전환은 없다.
 
-Windows Portable 기본 접속 주소는 [127.0.0.1:8000](http://127.0.0.1:8000/integrations)이다. 아래 개발 환경의 5173 주소는 Portable 웹 포트로 대체한다. 사설 CA는 설정 화면 또는 데이터 경로의 config/ca.pem에 지정한다. API 연동 설정의 **VDI 사전 점검**에서 로컬 환경과 TCP·인증서 점검을 각각 실행할 수 있다. 사전 통신 점검은 직접 연결을 사용하고 토큰을 전송하지 않는다. Docker 전용 명령은 Windows 직접 실행 시 생략한다.
+Offense 조회는 start_time을 사용한다. 동일 ID는 예약 수집에서 제외하므로 뒤에 추가된 이벤트와 상태 변경을 자동 반영하지 않는다. 원격 Offense 상태를 변경하지 않는다. 실제 Raw 수집은 devicetime 밀리초 누락·기간 이탈을 오류로 처리한다. 서버 측 START/STOP 의미와 필드 타입은 현장 확인 대상이다.
+
+지원하는 SELECT 하위 문법만 허용한다. aggregation의 raw_schema·summary_schema는 key, label, format(text, number, kst), required를 가진 배열이다. Summary에는 식별자와 GROUP BY가 필요하다. 여러 Offense의 집계값을 합산하지 않는다. 공유 로그소스의 정책 범위가 모호하면 요약을 보류한다.
+
+## 이전 단계 기록
+
+**현재 확인 범위**는 Mock, 합성 HTTP 응답, 로컬 격리 테스트다. 운영 콘솔의 통신, 권한, 지원 버전과 필드 호환성은 승인된 현장 시험이 필요하다. 상단 API 상태는 로컬 FastAPI의 상태이며 QRadar 연결 여부를 나타내지 않는다. STEP 4에서 탐지 현황의 명시적 승인 기반 수동 수집 경로를 구현했다. 탐지 수집의 기존 Mock 경로와 소명 처리는 계속 가상 데이터를 사용한다.
+
+**이 저장소의 현재 검증에서는 실제 QRadar에 접속하지 않았다.** Real 수집 경로는 모의 HTTP 응답으로만 검증되었으며 운영 환경의 호환성은 미확인이다. STEP 5에서 메일·요약·Excel 템플릿, 대상자별 미리보기와 XLSX 다운로드를 구현했지만 승인과 실제 발송은 구현하지 않았다.
+
+운영은 내부망·폐쇄망이며 애플리케이션의 인터넷 직접 연결을 허용하지 않는다. Graph/Outlook API, Microsoft 365 OAuth 및 메일함 접근은 범위에서 제외한다. 향후 메일 발송 경로는 사내 SMTP Relay를 대상으로 하며, 개발은 Mock/Mailpit으로 제한한다. 실제 SMTP 접속과 발송은 승인된 환경에서만 가능하다. 상세 범위는 [로드맵](ROADMAP.md#네트워크-및-메일-설계-확정)을 참고한다.
+
+## STEP 6 · Offense와 매핑
+
+사내 전달 기준은 QRadar 7.5.0 UP14, REST API 27.0이다. API 연결·응답, AQL 실행 권한과 Chrome 동작은 사용자 확인 사항이다. 개발 시험은 합성 데이터와 모의 HTTP로 제한한다. 기존 설정 화면의 URL, SEC, Version, SSL 검증, Timeout과 오류 진단을 사용한다. 자동 대체는 없다.
+
+1. 로그소스 관리에서 ID·이름·유형과 시스템을 확인한다. 미매핑 검색 후 복수 선택으로 시스템을 지정한다. 다른 정책에 연결된 소스를 이동하려면 먼저 연결을 해제한다. 일괄 작업 중 하나라도 실패하면 모두 취소한다.
+2. 탐지 정책 관리에서 시스템을 펼쳐 하위 정책을 편집한다. 복제본은 비활성으로 시작하고 직접 연결 룰은 복사하지 않는다. Description 키워드를 등록한 시스템에서는 활성 하위 정책만 평가한다. 포함 또는 전체 일치 비교는 대소문자를 구분하지 않는다. 제외 키워드는 하나라도 포함되면 탈락한다. 복수 조건은 AND 또는 OR로 결합한다. 등록된 Description 조건이 없는 기존 시스템만 STEP 3 룰 분류를 유지한다.
+3. **Description 매핑 테스트**는 입력한 소스 ID와 설명으로 저장된 조건을 시험한다. 미등록·미매핑, 소스 누락, 시스템 충돌, 불일치, 복수 정책 일치 시 임의로 선택하지 않는다. 제외 룰은 먼저 걸러낸다. 활성 시스템과 정책은 각각 하나만 선택한다. 로그소스 범위가 충돌하면 조회를 보류한다.
+4. 탐지 현황에서 start_time 기준 KST 기간, ID, Description, Type, Source, 로그소스 ID와 QRadar 상태를 입력한다. 목록은 Range 단위로 요청하며 상세 조건은 해당 페이지에 적용한다. 일치 결과가 없어도 다음 페이지가 있을 수 있다. ID 지정은 상세 API를 사용한다. 미리보기와 승인 시 분류·정책·연동 범위를 대조한다. 저장한 건은 별도 목록에서 검색하며 최근 30회 작업을 Trace ID로 구분한다.
+5. 승인을 거쳐 상세 응답을 저장한다. 전체 필드의 시각은 KST, 원본 JSON은 반환값을 표시한다. 이전 버전은 원본이 없을 수 있다. 필수 ID·발생 시각 오류는 저장하지 않는다. 룰 또는 AQL이 없으면 분류만 완료하고 대상자 조회를 보류한다. 원본과 정책이 같은 완료 건은 중복으로 처리한다.
+6. 상세에서 수동 정책 지정 또는 자동 재분류를 선택하고 사유와 확인을 입력한다. 재검토 상태에서는 과거 소명 건을 숨긴다. 재수집 때 시스템과 정책, 기존 대상자·룰 범위가 다시 일치해야 처리할 수 있다. 과거 자료는 다른 정책으로 이관하지 않는다. DB별 단일 콘솔을 전제로 하며 Mock과 Real 및 서로 다른 콘솔은 DB를 분리한다.
+
+### 제한된 Mock 직접 실행과 필드
+
+로그 추출 설정에서 **AQL 직접 실행 · Mock**을 열면 정책을 저장하지 않고 시험한다. 정책 편집에서도 같은 미리보기와 실행 기능을 사용한다. Raw는 기존 제한 SELECT 문법과 열·별칭을 지원한다. Summary 시연 예시는 아래와 같다. 정책의 사용자 ID 기준으로 범위를 검증한 Mock 행만 집계한다. 결과 열을 체크해 두 필드 목록을 각각 저장한다. 실제 Ariel 집계 문법, 운영 지표와 소명자료 반영은 확정 전이다.
+
+```sql
+SELECT user_id, COUNT(*) AS total FROM events WHERE INOFFENSE({{offense_id}}) GROUP BY user_id START '{{start_time}}' STOP '{{end_time}}'
+```
+
+### API 27.0 사내 검증 목록
+
+- 목록·상세 필드 차이, 추가 키, null, log_sources 객체·숫자 배열, 룰과 소스의 연결 근거, logsource type ID·이름 확인
+- start_time 필터와 Range 마지막 페이지, 갱신 중 순서, first/last_persisted_time 및 close_time 단위·누락·경계, KST 대조
+- offense_type 및 offense_source의 의미와 도메인별 가시성, 상태·카테고리·각종 카운트 자료형 대조
+- 실제 Raw 결과의 offense_id, rule_id, logsourceid 및 사용자 열·별칭, LIMIT와 정리 권한 확인
+- 인증·관리자 역할, 원본 열람과 보존 기간, 사내 반입 승인과 VDI 재시작·복원 확인 전 합성 데이터만 사용
+
+## STEP 4 탐지 현황 수동 수집
+
+1. **탐지 현황 → QRadar 수동 수집**에서 시작·종료 시각과 선택적 Offense ID를 입력한다. 미리보기는 읽기 전용 조회와 분류 결과를 표시하며 사용자·IP 등 민감한 원본 필드는 반환하지 않는다.
+2. 목록에서 수집할 Offense를 선택하고 검토 확인을 거친 뒤 **명시적으로 승인하고 수집 시작**을 눌러야 수집 작업이 시작된다. 미리보기만으로는 수집하지 않는다.
+3. Mock 모드는 기존 가상 클라이언트를 사용한다. Real 모드는 현재 적용된 연결 설정, SSL 인증서 검증과 제한을 사용해 Offense 및 Ariel API를 호출한다. Real 실패 시 Mock으로 전환하지 않는다. 자동 수집 스케줄러는 없다.
+4. 화면의 작업 ID·Trace ID·결과 건수와 Offense별 사유를 확인한다. 로컬 로그는 실행 데이터 경로의 `logs\collection.log`, `logs\aql.log`, `logs\error.log`에서 같은 Trace ID로 대조한다. 경로와 반출 주의는 [장애 대응 안내](TROUBLESHOOTING.md)를 따른다.
+5. 수집 결과는 로컬 애플리케이션 DB에 저장된다. 보존 기간 설정은 정책 값만 저장하며 자동 삭제는 비활성화되어 있다. 실제 수집 전 승인된 로컬 데이터 영역, 접근 통제 및 보존 절차를 확인한다.
+
+브라우저 API 흐름은 `POST /api/v1/collection/preview` → 사용자가 선택 및 확인 → `POST /api/v1/collection/runs` 순서다. 작업은 `GET /api/v1/collection/runs/{id}`로 조회한다. Preview는 10분 뒤 만료되고 한 번만 사용할 수 있으며, 조회 범위·분류·모드가 달라지면 작업을 거부한다.
+
+Windows Portable 기본 접속 주소는 [127.0.0.1:8000](http://127.0.0.1:8000/integrations)이다. 아래 개발 환경의 5173 주소는 Portable 웹 포트로 대체한다. 사설 CA는 설정 화면 또는 데이터 경로의 config/ca.pem에 지정한다. API 연동 설정의 **VDI 사전 점검**에서 로컬 환경과 TCP·인증서 점검을 각각 실행할 수 있다. QRadar 네트워크 점검은 Real 모드에서 저장된 Console 주소와 정확히 일치하는 대상에만 허용하며, 임의 주소는 거부한다. 점검 요청에는 토큰을 전송하지 않는다. Docker 전용 명령은 Windows 직접 실행 시 생략한다.
 
 ## 1. 사전 준비
 
@@ -83,11 +132,19 @@ START '{{start_time}}' STOP '{{end_time}}'
 ```
 
 1. 기간, 최대 결과, 타임아웃을 작게 설정한다. 단일 소스는 `logsourceid = {{logsource_id}}`, 출발지 조건은 `AND sourceip = '{{source_ip}}'`를 사용할 수 있다. 허용 문법은 [STEP 3](STEP3.md)의 제한된 SELECT다. 기간과 건수는 서버가 검사하며 LIMIT는 직접 넣지 않는다.
-2. **API 연동 설정 → Ariel 검색**에서 두 방식 모두 Offense ID와 연결된 활성 정책을 선택한다. 사용자 방식에서만 User ID를 지정하고 필요 시 출발지 IP를 입력한다. 사용자 방식도 Offense 상세로 기준 시간과 허용 소스를 확인한다. 정책 기간이 연동 상한을 넘으면 실행을 차단한다. 기존 시간 창은 Offense 시작 시각 직전 정책 기간부터 시작 시각까지다. UTC로 렌더링하므로 콘솔 시간대, 이벤트 발생 시각과 STOP 경계 포함 여부를 확인한다.
-3. **Real 테스트 실행** 시 백엔드 프로세스당 한 번에 한 건만 검색한다. 출발지 IP는 영역 식별자를 제외한 IPv4 또는 IPv6 주소만 받는다. 서버는 허용 로그소스와 두 설정 중 작은 결과 한도를 적용한다. [검색 생성](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-POST.html) 후 [상태 확인](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-GET.html)을 반복한다. 완료되면 [결과](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-results-GET.html)를 조회한다. 미완료 검색은 [취소](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-POST.html)를 시도하고 이번 요청이 생성한 검색만 [정리](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-DELETE.html)한다. QRadar 운영 설정이나 Offense 상태를 변경하는 경로는 없다.
-4. 응답 필드, 마스킹된 구조, 매핑별 값이 있는 행 수와 검증 결과를 확인한다. 사용자 ID·이름 누락, 같은 ID의 이름 충돌, 요청 사용자 불일치와 범위 밖 소스는 실패 처리한다. 실패 시 열 이름을 확인해 정책을 수정한다. Offense 방식에서는 복수 사용자를 구분해 인원수만 센다. 성공해도 소명 대상과 명단 매핑, 원본 로그, 검색 실행 이력을 생성하지 않는다.
+2. **API 연동 설정 → Ariel 검색**에서 두 방식 모두 Offense ID와 연결된 활성 정책을 선택한다. 사용자 방식에서만 User ID를 지정하고 필요 시 출발지 IP를 입력한다. 사용자 방식도 Offense 상세로 기준 시간과 허용 소스를 확인한다. 정책 기간이 연동 상한을 넘으면 미리보기를 거부한다. 기본 시간 창은 Offense 시작 시각 직전 정책 기간부터 시작 시각까지다. UTC로 렌더링하므로 콘솔 시간대, 이벤트 발생 시각과 STOP 경계 포함 여부를 확인한다.
+3. **AQL 미리보기**를 누르면 Offense와 정책을 읽고 AQL 검색은 실행하지 않는다. 화면에 Offense·정책·룰, 사용자·출발지 IP, 허용 Log Source ID, UTC 시작·종료 시각, 결과 제한, Timeout과 최종 실행 AQL을 표시한다. AQL에는 서버가 강제하는 허용 로그소스 조건과 `LIMIT`가 포함된다. 미리보기 토큰은 프로세스 메모리에만 보관되고 2분 후 만료된다.
+4. 범위와 쿼리를 직접 검토한 뒤 체크박스에 동의하고 **승인하고 Ariel 검색 실행**을 눌러야 한다. 확인 시 연결 설정과 정책 전체, Offense 룰·로그소스·발생 시각·분류 입력 및 렌더링 결과를 다시 비교한다. 하나라도 바뀌었거나 토큰이 만료·재사용되면 검색을 거부하며, 새 미리보기가 필요하다. 기존 `/integration/probe`의 Ariel 직접 실행은 차단되어 있다.
+5. 승인된 요청만 백엔드 프로세스당 한 번에 한 건 실행한다. 서버는 미리보기와 동일한 AQL을 [검색 생성](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-POST.html)에 전달하고 [상태 확인](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-GET.html)을 반복한다. 완료되면 [결과](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-results-GET.html)를 조회한다. 미완료 검색은 [취소](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-POST.html)를 시도하고 이번 요청이 생성한 검색만 [정리](https://ibmsecuritydocs.github.io/qradar_api_20.0/20.0--ariel-searches-search_id-DELETE.html)한다. QRadar 운영 설정이나 Offense 상태를 변경하는 경로는 없다.
+6. 응답 필드, 마스킹된 구조, 매핑별 값이 있는 행 수와 검증 결과를 확인한다. 사용자 ID·이름 누락, 같은 ID의 이름 충돌, 요청 사용자 불일치와 범위 밖 소스는 실패 처리한다. 실패 시 열 이름을 확인해 정책을 수정한다. Offense 방식에서는 복수 사용자를 구분해 인원수만 센다. **이 연동 설정의 진단용 Ariel 검색**은 소명 대상이나 원본 로그를 저장하지 않으며, 실제 저장이 필요한 업무 수집은 위의 STEP 4 절차에서만 실행한다.
 
-## 6. 실패 대응과 종료
+## 6. 진단 결과 내보내기
+
+진단 결과에서 **진단 결과 내보내기**를 선택하면 반출 전에 JSON 미리보기를 표시한다. 파일에는 진단 종류, 고정된 API 경로, 상태 코드, 소요 시간, 건수, Trace ID, 응답 필드명과 값이 마스킹된 구조만 포함한다. Offense ID, 호출별 동적 경로, 정규화 값, 원본 응답, AQL과 오류 상세는 내보내지 않는다. Trace ID는 별도로 복사할 수 있다.
+
+필드명이나 구조 키가 내부 호스트·정책·사용자 정보를 노출할 수 있으므로 미리보기를 직접 확인하고 승인된 환경에서만 복사하거나 다운로드한다. 자동 마스킹은 회사의 자료 반출 승인을 대신하지 않는다.
+
+## 7. 실패 대응과 종료
 
 | 표시 | 조치 |
 | --- | --- |
@@ -100,7 +157,7 @@ START '{{start_time}}' STOP '{{end_time}}'
 | 시간 초과 / 정리 실패 | 호출 내역에서 생성·취소·삭제 상태를 확인한다. 생성 응답을 받기 전 끊기면 검색 ID를 알 수 없다. 재실행 전 관리자가 잔여 검색을 확인한다. |
 | 응답 형식·범위 오류 / 결과 없음 | 버전, Content-Type, 필드명, 권한, 시간대, 소스와 정책 매핑을 재검토한다. 2 MB 응답 상한을 넘으면 열과 건수를 줄인다. |
 
-시험 결과에는 성공 여부와 상태 코드, 소요 시간, 승인된 필드명과 미확정 사항만 기록한다. 로컬 앱은 응답 값을 기본 저장하지 않지만 콘솔과 중간 장비는 AQL이나 요청 URL을 기록할 수 있다. 운영 데이터를 Mock이나 테스트 코드에 옮기지 않는다.
+시험 결과에는 성공 여부와 상태 코드, 소요 시간, 승인된 필드명과 미확정 사항만 기록한다. 진단 조회는 응답 원본을 저장하지 않는다. 승인 수집은 상세 원본을 저장하며 콘솔과 중간 장비는 AQL이나 요청 URL을 기록할 수 있다. 운영 데이터를 Mock이나 테스트 코드에 옮기지 않는다.
 
 **복귀** 시 검색 정리를 확인한 뒤 Mock을 선택하고 저장된 토큰과 사용자 CA 지우기를 체크한다. URL과 버전을 비우고 SSL 검증을 켜고 자동 수집을 꺼서 적용한다. 외부 주입한 값도 제거하고 `QRADAR_MODE=mock`으로 되돌린 뒤 `docker compose up -d --force-recreate --wait backend frontend`로 반영한다. 시험용 토큰은 관리자에게 폐기를 요청한다. 다시 열어 Mock 표시와 인증·버전의 Mock 응답을 확인한다. 선택 등록했던 로컬 설정과 가상 탐지 이력은 유지된다.
 
@@ -109,8 +166,14 @@ START '{{start_time}}' STOP '{{end_time}}'
 | 경로 | 용도 |
 | --- | --- |
 | GET / PUT `/api/v1/integration/settings` | 공개 가능한 설정 조회 및 프로세스 내 설정 적용 |
-| POST `/api/v1/integration/probe` | `mode`와 `kind`(auth, offenses, sources, rules, ariel)별 수동 시험 |
+| POST `/api/v1/integration/probe` | `mode`와 `kind`(auth, offenses, sources, rules)별 진단. Ariel 직접 실행은 거부 |
+| POST `/api/v1/integration/ariel/preview` | Offense·정책을 확인하고 실행 AQL·대상·범위 미리보기. 검색은 실행하지 않음 |
+| POST `/api/v1/integration/ariel/confirm` | 만료·일회성 미리보기를 재검증하고 명시적으로 승인된 Ariel 검색 실행 |
 | POST `/api/v1/integration/register` | 해당 페이지에서 선택한 신규 룰 또는 로그소스만 등록 |
 | POST `/api/v1/offenses/scenario` | 등록한 룰과 소스로 가상 Offense 한 건 생성 |
+| POST `/api/v1/collection/preview` | Offense 미리보기 및 분류. 업무 데이터 저장 없이 일회용 미리보기 기록만 생성 |
+| POST `/api/v1/collection/runs` | 명시적 확인이 포함된 선택 Offense 수집 작업 시작 |
+| GET `/api/v1/collection/runs/{id}`, `/api/v1/collection/status` | 진행률·건수·실패 사유·Trace ID 조회 |
+| GET / PUT `/api/v1/collection/retention` | 로그 보존 기간 설정. 자동 삭제는 지원하지 않음 |
 
-참고 링크의 IBM API 20.0은 구현 시 요청 형태를 대조한 문서 버전이다. 운영 API 버전은 미정이다. [IBM API 문서 모음](https://ibmsecuritydocs.github.io/)에서 현장 버전의 경로와 응답 구조를 다시 확인한다.
+참고 링크의 IBM API 20.0은 구현 시 요청 형태를 대조한 문서 버전이다. 현장 전달 버전은 27.0이다. [IBM API 문서 모음](https://ibmsecuritydocs.github.io/)에서 현장 버전의 경로와 응답 구조를 다시 확인한다.

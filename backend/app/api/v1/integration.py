@@ -1,22 +1,28 @@
 import asyncio
+import hashlib
+import json
 import ssl
+from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ... import diagnostics as log
-from ...aql import QueryError
+from ...aql import QueryError, bounded_query, render
 from ...catalog import policy_data, rule_data
 from ...classification import excluded_by
 from ...database import DB, require
 from ...models import ExceptionCondition, Extraction, LogSource, Policy, Rule, RuleMapping
 from ...qradar import create_client
+from ...qradar.live import RemoteError
 from ...vdi import check_https, local_checks
-from ...qradar.inspect import inspect
+from ...qradar.inspect import inspect, normalize_offense, offense_scope_signature
 from ...qradar.options import Options
 
 router = APIRouter(prefix="/integration", tags=["QRadar 연동 시험"])
@@ -39,6 +45,10 @@ class Selection(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=100)
 
 
+class ArielConfirmation(BaseModel):
+    preview_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 def safe(data, secret):
     if not secret:
         return data
@@ -59,6 +69,17 @@ def settings(request: Request, response: Response):
 
 @router.put("/settings")
 def change(data: Options, request: Request):
+    import os
+    from urllib.parse import urlsplit
+    if data.mode == "real" and not getattr(request.app.state,"fixture",False):
+        if request.app.state.environment=="mock":
+            raise HTTPException(403,"Mock 전용 DB입니다. 별도 검증 프로필로 실행하세요.")
+        if not data.verify_ssl:
+            raise HTTPException(422,"Real 환경은 TLS 인증서 검증이 필요합니다.")
+        if urlsplit(data.base_url).hostname not in os.getenv("QRM_QRADAR_HOSTS","").lower().split(","):
+            raise HTTPException(403,"QRadar 허용 호스트를 먼저 설정하세요.")
+    if request.app.state.collection_lock.locked() or request.app.state.rc_busy.is_set():
+        raise HTTPException(409,"수집 작업 종료 후 연결 설정을 변경하세요.")
     previous = request.app.state.connection
     if data.base_url and data.base_url == previous.base_url:
         if "token" not in data.model_fields_set:
@@ -107,15 +128,33 @@ def permitted_sources(db, raw, normalized, policy):
     return sorted(permitted)
 
 
-def run_probe(request, db, data):
+def policy_signature(policy):
+    encoded = json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf8")).hexdigest()
+
+
+def load_ariel_policy(db, data):
+    if not data.policy_id:
+        raise HTTPException(422, "Ariel 검색에는 정책을 선택하세요.")
+    policy = policy_data(require(db, Policy, data.policy_id), require(db, Extraction, data.policy_id))
+    if not policy["active"]:
+        raise HTTPException(409, "비활성 정책입니다.")
+    return policy
+
+
+def run_probe(request, db, data, expected=None, approved_options=None, expected_policy_signature=None):
     options = request.app.state.connection
+    if data.kind == "ariel" and expected is None:
+        raise HTTPException(409, "Ariel 검색은 AQL 미리보기 후 별도 승인해야 합니다.")
+    if approved_options is not None and options is not approved_options:
+        raise HTTPException(409, "연동 설정이 변경됐습니다. 다시 미리보기 하세요.")
     if options.mode != data.mode:
         raise HTTPException(409, "연동 모드가 변경됐습니다. 화면을 다시 여세요.")
     policy = None
-    if data.kind == "ariel" and data.policy_id:
-        policy = policy_data(require(db, Policy, data.policy_id), require(db, Extraction, data.policy_id))
-        if not policy["active"]:
-            raise HTTPException(409, "비활성 정책입니다.")
+    if data.kind == "ariel":
+        policy = load_ariel_policy(db, data)
+        if expected_policy_signature and policy_signature(policy) != expected_policy_signature:
+            raise HTTPException(409, "정책 설정이 변경됐습니다. 다시 미리보기 하세요.")
     client = create_client(options.mode, connection=options, demo=True,
                            transport=getattr(request.app.state, "test_transport", None))
 
@@ -127,7 +166,7 @@ def run_probe(request, db, data):
     if limited and not lock.acquire(blocking=False):
         raise HTTPException(409, "다른 Real 검색이 진행 중입니다. 정리 완료 후 다시 시도하세요.")
     try:
-        report = asyncio.run(inspect(client, options, data, policy, authorize))
+        report = asyncio.run(inspect(client, options, data, policy, authorize, expected))
         if request.app.state.connection is options:
             checks = request.app.state.last_checks
             if data.kind=="auth":
@@ -143,10 +182,124 @@ def run_probe(request, db, data):
                 checks["API 인증"]="실패 · 401"
             if "버전" in (report.get("error") or ""):
                 checks["API 버전"]="불일치 또는 미설정"
-        return safe(report, options.token.get_secret_value())
+        report = safe(report, options.token.get_secret_value())
+        report["trace_id"] = log.TRACE.get()
+        return report
     finally:
         if limited:
             lock.release()
+
+
+@router.post("/ariel/preview")
+def preview_ariel(data: Probe, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if data.kind != "ariel":
+        raise HTTPException(422, "Ariel 미리보기 요청 형식 오류입니다.")
+    if not data.offense_id:
+        raise HTTPException(422, "Offense ID를 입력하세요.")
+    options = request.app.state.connection
+    if options.mode != data.mode:
+        raise HTTPException(409, "연동 모드가 변경됐습니다. 화면을 다시 여세요.")
+    policy = None
+    with Session(request.app.state.engine) as db:
+        policy = load_ariel_policy(db, data)
+        client = create_client(options.mode, connection=options, demo=True,
+                               transport=getattr(request.app.state, "test_transport", None))
+        try:
+            raw = asyncio.run(client.get_event(data.offense_id))
+            if raw is None:
+                raise HTTPException(404, "Offense를 찾을 수 없습니다.")
+            normalized = normalize_offense(raw)
+            if not normalized["start_time"]:
+                raise HTTPException(422, "Offense 발생 시간을 확인할 수 없습니다.")
+            if policy["minutes"] > options.max_minutes:
+                raise HTTPException(422, "정책 조회 기간이 연동 설정 한도를 초과합니다.")
+            source_ip = data.source_ip or raw.get("source_ip")
+            if not isinstance(source_ip, str):
+                source_ip = None
+            event = {
+                "id": data.offense_id,
+                "start_time": normalized["start_time"],
+                "source_ip": source_ip,
+            }
+            sources = permitted_sources(db, raw, normalized, policy)
+            query, selected, user_id, start, end = render(
+                policy, event, sources, "logs", data.user_id)
+            if not user_id and data.user_id:
+                raise HTTPException(422, "이 정책에는 User ID 조건이 없습니다.")
+            result_limit = min(policy["max_rows"], options.max_rows)
+            timeout_seconds = min(policy["timeout"], options.search_timeout)
+            expected = {
+                "query": query,
+                "source_ids": selected,
+                "user_id": user_id,
+                "execution_query": bounded_query(query, selected, result_limit),
+                "max_rows": result_limit,
+                "timeout_seconds": timeout_seconds,
+                "offense_signature": offense_scope_signature(raw, normalized),
+            }
+        except QueryError as exc:
+            raise HTTPException(422, str(exc)) from None
+        except RemoteError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    now = monotonic()
+    preview_id = uuid4().hex
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=120)
+    cache = request.app.state.aql_previews
+    with request.app.state.aql_preview_lock:
+        for key in [key for key, item in cache.items() if item["expires_at"] <= now]:
+            del cache[key]
+        if len(cache) >= 100:
+            oldest = min(cache, key=lambda key: cache[key]["expires_at"])
+            del cache[oldest]
+        cache[preview_id] = {
+            "probe": data.model_copy(deep=True),
+            "options": options,
+            "expected": expected,
+            "policy_signature": policy_signature(policy),
+            "expires_at": now + 120,
+        }
+    return {
+        "preview_id": preview_id,
+        "mode": options.mode,
+        "offense_id": data.offense_id,
+        "policy_id": policy["id"],
+        "policy_name": policy["name"],
+        "rule_ids": normalized["rule_ids"],
+        "user_id": user_id,
+        "source_ip": event["source_ip"],
+        "source_ids": selected,
+        "start_time": start.isoformat(),
+        "end_time": end.isoformat(),
+        "max_rows": result_limit,
+        "timeout_seconds": timeout_seconds,
+        "query": expected["execution_query"],
+        "expires_at": expires_at.isoformat(),
+    }
+
+
+@router.post("/ariel/confirm")
+def confirm_ariel(data: ArielConfirmation, request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    with request.app.state.aql_preview_lock:
+        preview = request.app.state.aql_previews.pop(data.preview_id, None)
+    if not preview or preview["expires_at"] <= monotonic():
+        raise HTTPException(409, "미리보기가 만료되었거나 이미 사용됐습니다. 다시 미리보기 하세요.")
+    options = request.app.state.connection
+    if options is not preview["options"]:
+        raise HTTPException(409, "연동 설정이 변경됐습니다. 다시 미리보기 하세요.")
+    probe_data = preview["probe"]
+    if probe_data.mode != options.mode:
+        raise HTTPException(409, "연동 모드가 변경됐습니다. 다시 미리보기 하세요.")
+    with Session(request.app.state.engine) as db:
+        policy = load_ariel_policy(db, probe_data)
+        if policy_signature(policy) != preview["policy_signature"]:
+            raise HTTPException(409, "정책 설정이 변경됐습니다. 다시 미리보기 하세요.")
+        return run_probe(
+            request, db, probe_data, preview["expected"], approved_options=options,
+            expected_policy_signature=preview["policy_signature"],
+        )
 
 
 @router.post("/probe")
@@ -197,7 +350,16 @@ def preflight(data: Preflight, request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
     state = request.app.state
     if data.address.strip():
-        results = check_https(data.address.strip(), state.connection)
+        if state.connection.mode != "real" or not state.connection.base_url:
+            raise HTTPException(409, "Real 모드에서 QRadar Console 주소를 먼저 설정하세요.")
+        address = data.address.strip()
+        try:
+            requested = Options(base_url=address if "://" in address else "https://" + address).base_url
+        except ValidationError:
+            raise HTTPException(422, "HTTPS QRadar Console 주소를 확인하세요.") from None
+        if requested != state.connection.base_url:
+            raise HTTPException(409, "저장된 QRadar Console 주소만 점검할 수 있습니다.")
+        results = check_https(state.connection.base_url, state.connection)
         state.last_checks.update({"TCP 443":results.get("TCP 443","미확인"),
                                   "HTTPS 인증서":results.get("HTTPS 인증서","미확인")})
         return results

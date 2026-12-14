@@ -33,6 +33,11 @@ def base_seed(db: Session):
 
 
 def seed(db: Session):
+    from .models import Control, Offense
+    deployment=db.get(Control,"deployment")
+    if ((deployment and deployment.data["environment"]!="mock")
+            or db.scalar(select(Offense.id).where(Offense.origin!="mock").limit(1))):
+        raise RuntimeError("검증 또는 운영 DB에 합성 자료를 넣을 수 없습니다.")
     base_seed(db)
     db.flush()
     if db.get(DemoVersion, 3):

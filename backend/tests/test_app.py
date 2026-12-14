@@ -70,5 +70,6 @@ def test_no_live_fallback():
     assert asyncio.run(mock.query_logs(event_id="demo", aql="")).state == "complete"
     with pytest.raises(ValueError):
         create_client("live")
-    with pytest.raises(NotImplementedError):
+    from app.qradar.live import RemoteError
+    with pytest.raises(RemoteError, match="연결 설정"):
         asyncio.run(LiveQRadarClient().list_events())

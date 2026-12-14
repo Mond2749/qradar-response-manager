@@ -1,0 +1,75 @@
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "4"}
+services:
+  postgres:
+    <<: *common
+    image: qrm-postgres:1.0.0-rc.1
+    pull_policy: never
+    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
+    environment:
+      POSTGRES_DB: qrm
+      POSTGRES_USER: qrm
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qrm -d qrm"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  backend:
+    <<: *common
+    image: qrm-api:1.0.0-rc.1
+    pull_policy: never
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: qrm
+      POSTGRES_USER: qrm
+      QRADAR_MODE: mock
+      QRM_HTTPS: "1"
+      QRM_REPLY_EVIDENCE: ${QRM_REPLY_EVIDENCE:-0}
+      QRM_ENVIRONMENT: ${QRM_ENVIRONMENT:-validation}
+      QRM_SMTP_HOSTS: ${QRM_SMTP_HOSTS:-}
+      QRM_QRADAR_HOSTS: ${QRM_QRADAR_HOSTS:-}
+      QRM_HR_JDBC_ENABLED: ${QRM_HR_JDBC_ENABLED:-0}
+      QRM_HR_ALLOWED_HOSTS: ${QRM_HR_ALLOWED_HOSTS:-}
+      QRM_DATA: /data
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      QRM_LOG_MB: ${QRM_LOG_MB:-10}
+      QRM_LOG_BACKUPS: ${QRM_LOG_BACKUPS:-5}
+      QRM_PROFILE: ${QRM_PROFILE:-empty}
+    volumes:
+      - appdata:/data
+    secrets: [db_password]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health',timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  nginx:
+    <<: *common
+    image: qrm-proxy:1.0.0-rc.1
+    pull_policy: never
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${QRM_BIND:-127.0.0.1}:${QRM_PORT:-8443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro,Z
+      - ./certs:/etc/qrm:ro,Z
+volumes:
+  pgdata:
+  appdata:
+secrets:
+  db_password:
+    file: ./secrets/database.pwd

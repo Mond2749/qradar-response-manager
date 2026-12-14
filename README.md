@@ -1,161 +1,88 @@
 # QRadar Response Manager
 
-IBM QRadar 탐지 이벤트를 바탕으로 대상자별 소명 요청 메일과 Excel 상세자료를 준비하는 보안 담당자용 웹 시스템이다. 담당자가 수신자와 내용을 검토하고 명시적으로 승인하면 발송하고, 이후의 소명 처리까지 추적하는 것을 목표로 한다.
+QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검토하고, 소명 요청 메일과 Excel을 작성해 회신까지 기록**하는 웹 애플리케이션입니다.
 
-**STEP 3**에서는 업무 시스템, 로그소스, 정책, 룰 매핑, 탐지 예외, 가상 명단, Mock 탐지 건과 대상자별 로그를 PostgreSQL에 저장한다. 수집 결과는 [탐지 현황](http://127.0.0.1:5173/detections)과 [소명 처리](http://127.0.0.1:5173/responses)에서 확인한다. 업무 양식, 승인과 발송은 후속 단계다.
+**v1.0.0-rc.1 · 사내 검증 후보**　[변경 이력](CHANGELOG.md) · [Mock 실행](docs/MOCK_QUICKSTART.md) · [배포 안내](docs/DEPLOYMENT.md) · [보안](SECURITY.md)
 
-**STEP 3-1**에서 [API 연동 설정](http://127.0.0.1:5173/integrations)에 Mock 및 Real 수동 시험, 응답 구조와 정책 필드 미리보기, 로그소스·룰 비교와 선택 등록을 추가했다. [QRadar 연동 시험 안내](docs/QRADAR_INTEGRATION.md)에 준비 절차와 복귀 방법을 정리했다. 실제 운영 콘솔과의 호환성은 현장에서 확인해야 한다.
+> 이 저장소에는 소스와 가상 예시를 제공합니다. 사내 검증용 Windows·Linux 패키지와 운영 데이터는 포함하지 않습니다. 정식 v1.0.0 배포는 사내 검증 이후에 결정합니다.
 
-Windows x64 폐쇄망 반입은 [오프라인 실행 안내](deploy/README_OFFLINE.md)에 따라 진행한다. Portable은 기존 개발용 Compose와 별도 DB를 사용한다.
+처음 방문하셨다면 [소스에서 Mock 실행하기](docs/MOCK_QUICKSTART.md)를 이용하세요. 기본 설정에서는 예약 수집과 메일 발송이 꺼져 있습니다.
 
-> **현재 범위:** 탐지와 소명 진행 상태는 Mock 기반이다. Real 모드는 수동 연결 진단 도구일 뿐, 실제 QRadar Offense 수집 파이프라인은 아직 연결되지 않았다. 실제 QRadar 접속과 메일 발송은 검증하거나 수행하지 않았다. 메일 템플릿, 대상자별 Excel 생성, 승인 및 발송 기능도 미완료다.
+## 하나의 탐지에서 네 명이 확인되면
 
-### 소명 진행 관리
+아래 예시에서 Offense `#7001`은 대상자별로 네 건으로 나뉩니다. 담당자는 명단이 중복되거나 이메일이 없는 사람을 먼저 확인하고, 각 건의 메일과 Excel에 해당 대상자의 자료만 들어갔는지 검토합니다.
 
-[대시보드](http://127.0.0.1:5173/)에서 전체 기간의 소명 통계를 누르면 [소명 처리](http://127.0.0.1:5173/responses) 목록에 해당 조건이 적용된다. 대상자나 상태를 눌러 변경할 상태와 사유, 소명 내용, 검토 의견을 저장한다. 완료 건은 **재오픈 → 소명 저장**으로 다시 진행한다. 체크박스를 선택하면 여러 건의 상태를 한 번에 변경할 수 있다. [소명 이력](http://127.0.0.1:5173/history)에서 변경 기록을 확인한다.
+![가상 데이터로 실행한 소명 통합 목록. 같은 Offense의 네 대상자와 명단 매핑 결과](docs/mock-review.png)
 
-소명 진행 상태는 메일이나 QRadar에 영향을 주지 않는다. 기존 DB 사용 시 [진행 상태 마이그레이션](backend/migrations/versions/9f72d43c315a_subject_progress.py)을 적용한다. Compose는 시작할 때 자동 적용한다. 집계 기준과 API는 [STEP 3 안내](docs/STEP3.md#progress)에 정리했다.
+## 업무 흐름
 
-## STEP 3 시연 순서
+| 단계 | 담당자가 하는 일 | 메뉴 |
+| --- | --- | --- |
+| 1. 수집 | 조회 범위와 탐지를 확인합니다. 시스템·정책 매핑과 AQL 조회 결과를 확인합니다. | 탐지 관리 → Offense 조회 및 수집 |
+| 2. 검토 | 대상자별 상세 내역을 보고 **메일 작성**, **사유를 남기고 제외**, **발송 없이 완료** 중 하나를 선택합니다. | 소명 관리 → 소명 통합 목록 |
+| 3. 작성 | 정책 양식으로 만든 요약과 Excel을 검토하고 To·CC를 직접 입력합니다. | 메일 작성 탭 |
+| 4. 승인·발송 | 최종본을 승인하고 별도로 발송합니다. 승인 내용이 바뀌면 다시 승인합니다. | 발송 대기 탭 |
+| 5. 회신·완료 | Outlook에서 회신을 확인한 뒤 소명 내용과 검토 의견을 기록합니다. | 소명 진행 → 회신 완료 → 소명 완료 |
 
-1. **정책 관리 → 업무 시스템 관리**에서 캔디탑스와 캔디모바일을 확인한다. [로그소스 관리](http://127.0.0.1:5173/sources)에서 수집 ID와 시스템, 행위 유형을 연결한다.
-2. **탐지 정책 관리 → 수정**에서 소스와 직접 연결 룰, 소명내역, 대상자 식별 방식과 AQL을 설정한다. 캔디모바일 고객정보 과다 조회 정책은 테스트 Offense ID `8004`, User ID `demo-a`로 변수 미리보기와 Mock 실행을 시험할 수 있다.
-3. **탐지 현황 → 통합 시연 21건 → Mock QRadar 탐지 수집**을 선택한다. 기본 선택인 기존 시연은 7001~7005만 조회한다. 시연 범위는 수집 요청에 적용되며 조회 목록에는 이전에 수집한 건도 남는다.
-4. [#7001 상세](http://127.0.0.1:5173/detections?offense=7001)에서 대상자 이름을 선택한다. 초기 명단에서 A는 2건, B는 1건이다. C는 이메일 누락, D는 후보 중복으로 주소를 확정하지 않는다. **임직원 명단 → Excel 업로드**는 합성 .xlsx 파일만 사용한다. 명단을 전체 교체하고 현재 소명 대상자에 다시 적용한다.
-5. [#8006](http://127.0.0.1:5173/detections?offense=8006)에서 동일 사용자의 두 정책을 비교하고 [#8015](http://127.0.0.1:5173/detections?offense=8015)에서 기본 룰을 제외한 업무용 룰만 처리되는지 확인한다.
-6. **탐지 현황 → 제외 이력**에서 기본 Notification과 기본 Offense의 사유를 확인한다. [탐지 예외 관리](http://127.0.0.1:5173/exceptions)에서 직접 지정할 수 있다. 운영 환경의 기본 탐지 식별 조건은 아직 정해지지 않았다.
-
-세부 API와 시연용 판단 기준은 [STEP 3 안내](docs/STEP3.md)를 참고한다.
+- 동일한 사용자라도 시스템이나 정책이 다르면 별도 건으로 관리합니다. 조건이 같은 검토 대기 건은 담당자가 선택해 묶습니다.
+- 같은 Offense를 다시 수집해도 나중에 추가된 이벤트는 자동으로 반영하지 않습니다.
+- SMTP 결과가 불명확하면 **전송 확인 필요**에서 결과를 확인합니다. 자동 재발송은 하지 않습니다.
 
 ## 빠른 시작
 
-Windows PowerShell에서 저장소 루트로 이동한다. Docker Compose와 로컬 독립 실행 중 하나를 선택한다. 두 방식은 기본 포트가 같다.
+### 소스로 실행하기
 
-| 용도 | 기본 주소 |
+Python 3.14, Node.js 24와 별도 PostgreSQL 17을 준비합니다. [Mock 실행 안내](docs/MOCK_QUICKSTART.md)에 따라 환경 설정, DB 마이그레이션, 가상 데이터 등록 후 백엔드와 프런트엔드를 시작합니다. 기본 접속 주소는 [로컬 개발 로그인](http://127.0.0.1:5173/login)입니다.
+
+### Windows Portable을 이미 가지고 있다면
+
+검증용 ZIP을 **새 폴더**에 풀고 해당 폴더에서 PowerShell을 엽니다. 기본 포트는 웹 `8000`, PostgreSQL `55432`입니다.
+
+```powershell
+.\preflight.bat -Mock
+.\start.bat -Mock
+```
+
+1. Chrome에서 [로그인 화면](http://127.0.0.1:8000/login)을 엽니다.
+2. 최초 실행 시 `data\setup-mock.key`의 일회용 키로 관리자를 생성합니다. `admin`, `root`, `qradar`는 관리자 ID로 사용할 수 없습니다.
+3. **탐지 관리 → Offense 조회 및 수집**에서 가상 탐지를 수집하고 **소명 통합 목록 → 검토 대기**를 엽니다.
+4. 테스트가 끝나면 `.\stop.bat -Mock`으로 종료합니다. 다시 실행할 때는 같은 폴더와 프로필을 사용합니다.
+
+| 다른 환경에서 시작하기 | 준비 사항 |
 | --- | --- |
-| 웹 콘솔 | [http://127.0.0.1:5173](http://127.0.0.1:5173) |
-| 백엔드 상태 확인 | [http://127.0.0.1:8000/api/v1/health](http://127.0.0.1:8000/api/v1/health) |
-| FastAPI 문서 | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) |
-| PostgreSQL 17 | `127.0.0.1:55432` (Compose 전용) |
+| [Linux 오프라인 설치](docs/DEPLOYMENT.md) | linux/amd64, Docker Engine, Compose, TLS 인증서 |
+| [사내 검증 절차](docs/COMPANY_VALIDATION_GUIDE.md) | 가상 데이터와 분리된 DB, 승인된 연결 범위 |
 
-### Docker Compose로 통합 실행
+## 시스템 구성
 
-Docker Desktop의 Linux 컨테이너 엔진을 시작한 뒤 실행한다. 기본값으로는 별도의 환경 파일이 필요 없다.
-
-```powershell
-docker compose up -d --build --wait
-docker compose ps
-Invoke-RestMethod -Uri http://127.0.0.1:5173/api/v1/health
+```text
+Chrome  →  React · TypeScript  →  FastAPI  →  PostgreSQL 17
+                                      ├─ QRadar REST API · Ariel AQL
+                                      ├─ SMTP 서버
+                                      └─ JDBC 인사정보 조회 (선택)
 ```
 
-웹 콘솔에 접속해 상단의 **API 연결됨** 표시를 확인한다. 시작 직후 연결이 지연되면 상태 표시를 눌러 다시 확인할 수 있다. 소스 변경을 컨테이너에 반영하려면 위 빌드 명령을 다시 실행한다.
+- **데이터**　Raw AQL은 개인별 Excel 상세 내역에, Summary AQL은 메일의 요약 표에 사용합니다. 여러 탐지의 집계값을 임의로 합산하지 않습니다.
+- **보안**　서버가 역할과 세션, 대상자와 첨부의 연결, 승인본 일치 여부를 확인합니다. 발송 당시 본문·첨부·결과를 보존합니다.
+- **운영**　수집 실패는 **운영 관리 → 작업 실행 이력**에서, API 요청과 오류는 **시스템 진단 및 로그**에서 확인합니다.
 
-로그 확인과 종료 명령은 다음과 같다. 종료해도 PostgreSQL의 명명된 볼륨은 유지된다.
+## 검증 범위
 
-```powershell
-docker compose logs --tail 50
-docker compose down
-```
-
-### 로컬 독립 실행
-
-개발 환경은 Python 3.14와 Node.js 24 또는 26, npm을 기준으로 한다. 로컬 서버를 사용할 때는 전체 Compose를 먼저 종료하고 루트에서 아래 명령으로 PostgreSQL만 시작한다. 전체 Compose로 실행하면 마이그레이션과 초기화가 자동으로 진행된다.
-
-```powershell
-docker compose up -d --wait postgres
-```
-
-**터미널 1에서 백엔드 실행**
-
-```powershell
-Set-Location backend
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe -m app.seed
-.\.venv\Scripts\python.exe -m app
-```
-
-**터미널 2에서 프런트엔드 실행**
-
-```powershell
-Set-Location frontend
-npm.cmd ci
-npm.cmd run dev
-```
-
-최초 설치 이후에는 각 디렉터리에서 마지막 명령만 실행한다. 의존성이나 스키마가 변경되면 설치와 마이그레이션을 다시 실행한다. 종료할 때는 각 터미널에서 **Ctrl+C**를 누르고 루트에서 `docker compose down`으로 DB를 종료한다.
-
-### 환경 설정과 포트 충돌 확인
-
-실행 전에 저장소 루트에서 사용 중인 포트를 확인한다. 결과가 있으면 기존 프로세스를 유지한 채 이 프로젝트의 포트를 변경한다.
-
-```powershell
-Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -in 5173, 8000, 55432 }
-if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
-```
-
-선택적으로 루트의 `.env`에서 `FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT`와 `LOG_LEVEL`을 변경한 뒤 재시작한다. 로컬 Vite는 `/api` 요청을 설정된 백엔드 포트로 전달한다. Compose 내부에서는 `http://backend:8000`으로 전달한다. 호스트 주소와 테스트 URL에는 변경한 포트를 사용한다.
-
-`QRADAR_MODE`의 기본값은 `mock`이며 `real`은 수동 진단에만 적용한다. `POSTGRES_*`의 예시 값은 로컬 개발 전용이다. 실제 인증정보를 사용하지 않는다. 이 구성에는 인증 기능이 없으며 웹과 API는 로컬에서만 사용한다.
-
-### 테스트
-
-로컬 의존성 설치 후 저장소 루트에서 실행한다. 브라우저 테스트는 설치된 Google Chrome을 사용한다. 기본 브라우저 테스트는 격리된 테스트 API와 Vite 서버를 별도 포트에서 띄우며 기존 Compose 서버나 DB를 재사용하지 않는다.
-
-```powershell
-.\backend\.venv\Scripts\python.exe -m pytest -q
-npm.cmd --prefix frontend run build
-npm.cmd --prefix frontend test
-npm.cmd --prefix frontend run test:workflow
-```
-
-- `GET /api/v1/health`는 정상일 때 HTTP 200과 `{"status":"ok"}`를 반환한다. API 프로세스만 확인하고 DB, QRadar, 메일 서버에 접속하지 않는다.
-- 웹은 연결 상태를 30초마다 확인한다. 백엔드를 중지해도 기본 화면은 유지되고 연결 실패 상태가 표시된다.
-- `test:workflow`는 별도 로컬 포트 18131, 18132와 메모리 DB를 사용한다. 임직원 명단 교체와 정책 편집은 시연 DB에 영향을 주지 않는다.
-- 대시보드는 DB의 소명 통계와 탐지 목록을 사용한다. 수집용 가상 응답은 `backend/app/qradar/mock.py`에서 관리한다. 실제 HTTP 어댑터는 `backend/app/qradar/live.py`에 있다.
-- `npm.cmd --prefix frontend run test:postgres`는 **실행 중인 Mock Compose DB에 시연 데이터를 추가**한다. 시스템 가상 별빛포털, 로그소스 9601, 룰 9651, 정책 및 Offense 960001을 웹에서 등록한다. 재시작 후 등록을 생략하려면 PowerShell에서 `$env:VERIFY_ONLY='1'`을 지정하고 같은 명령을 실행한다. 검증 후 `Remove-Item Env:VERIFY_ONLY`로 해제한다.
-- 2026-12-13 최종 검증: Backend Pytest 68개, 기본 브라우저 4개, 업무 흐름 브라우저 8개가 통과했다. TypeScript 검사와 Production Build도 통과했다. 격리 PostgreSQL에서 Backend 재시작 후 소명 상태·이력 영속성을 확인했다. Offline Dev 패키지에서도 오프라인 Python 설치, Pytest 68개, npm 설치와 Production Build를 통과했다. 오프라인 패키지별 상세 결과는 [인수인계](docs/HANDOVER.md)에 기록한다.
-- 주요 코드는 `backend/app/api/v1`, `backend/app/core`, `frontend/src/components`, `frontend/src/pages`에 있다. 메뉴와 경로는 `frontend/src/navigation.ts`에서 관리한다.
-
-## 후속 작업 · 소명자료 미리보기
-
-가상 탐지 건을 열고 대상자 두 명을 번갈아 선택한다. 각 대상자의 수신자, 요약표가 포함된 메일 본문, Excel 상세 행을 웹에서 확인한다. 두 미리보기가 같은 대상자의 로그에서 생성되었는지 확인하고, 매핑에 실패한 건의 사유도 볼 수 있어야 한다.
-
-시연에서는 Mock QRadar와 합성 데이터만 사용한다. 메일을 발송하지 않으며 실제 환경에 연결하지 않는다. 임시 양식과 예시 값은 화면에서 시연용으로 표시한다. 시연 순서와 판정 기준은 [로드맵](docs/ROADMAP.md)에 정리했다.
-
-## 전체 업무 흐름
-
-1. 탐지 이벤트를 수집하고 QRadar 룰을 서비스와 정책에 연결한다.
-2. 정책의 AQL과 필드 설정으로 원본 로그를 조회하고 대상자별로 분리한다.
-3. 임직원 명단에서 이메일을 매핑하고 대상자별 요약과 Excel 상세자료를 만든다.
-4. 메일 템플릿에 요약표를 삽입하고 담당자가 수신자, 본문, 첨부자료를 검토하고 수정한다.
-5. 검증과 명시적 승인을 거친 발송본을 전송하고 발송 및 소명 이력을 보존한다.
-
-## 문서 안내
-
-| 문서 | 확인할 내용 |
+| 로컬에서 확인한 항목 | 사내에서 확인할 항목 |
 | --- | --- |
-| [작업 지침](AGENTS.md) | 작업 범위, 가상 데이터 원칙, 검증과 Git 규칙 |
-| [요구사항](docs/REQUIREMENTS.md) | 기능별 수용 기준과 결정이 필요한 업무 규칙 |
-| [아키텍처](docs/ARCHITECTURE.md) | Mock 경계, 데이터 흐름, 검증과 승인 절차 |
-| [로드맵](docs/ROADMAP.md) | 첫 시연 시나리오, 단계별 산출물과 완료 조건 |
-| [데이터베이스 설계](docs/DATABASE_DESIGN.md) | 개념 모델, 관계, 무결성 제약과 발송 기록 |
-| [화면 설계](docs/UI_DESIGN.md) | 미리보기 구성, 오류 표시, 향후 관리 화면 |
+| 가상 탐지 수집, 대상자 분리, 메일 미리보기와 XLSX 내용 | 실제 QRadar API 응답, 정책별 AQL과 대상자 매핑 |
+| 로컬 Mailpit 수신, 승인본 대조, 중복 발송 차단 | 사내 SMTP 인증·TLS·릴레이 정책과 실제 인사 DB |
+| Windows 재시작과 이력 보존, Docker Desktop의 Linux 복구 시험 | 사내 VDI 제약, Rocky Linux 호스트와 사내 인증서 |
 
-## 개발 환경과 기술 스택
+로컬 검증에서 Pytest 154건과 Chrome 테스트 28건이 통과했습니다. TypeScript 검사와 프런트엔드 빌드도 통과했습니다. 검증판 이후 변경 사항은 [변경 이력](CHANGELOG.md)에 구분해 두었습니다.
 
-| 영역 | 사용 기술 |
+[기능 감사](docs/FUNCTIONAL_AUDIT.md) · [검증 기록과 남은 과제](docs/HANDOVER.md) · [문제 해결](docs/TROUBLESHOOTING.md)
+
+## 더 알아보기
+
+| 주제 | 문서 |
 | --- | --- |
-| 개발 환경 | Windows, PowerShell, VS Code |
-| 백엔드 및 연동 | Python, FastAPI, HTTPX |
-| 프런트엔드 | React, TypeScript, Tailwind CSS |
-| 데이터 저장 및 변경 관리 | PostgreSQL, SQLAlchemy, Alembic |
-| 문서 및 템플릿 | openpyxl, Jinja2 |
-| 테스트 및 실행 환경 | Pytest, Docker Compose |
-
-실제 메일 양식, Excel 양식, 원본 필드, 집계 기준 등은 [미확정 사항](docs/REQUIREMENTS.md#decisions)으로 관리한다. 위 기술 스택에는 후속 작업에서 도입할 기술도 포함한다.
-
-### 폐쇄망 장애 진단
-
-Windows 및 Docker 오프라인 배포판의 진단 스크립트와 로그 해석은 [장애 대응 안내](docs/TROUBLESHOOTING.md)를 따른다. 웹 화면은 시스템 관리 → 시스템 진단 및 로그에서 연다.
+| 설계 | [요구사항](docs/REQUIREMENTS.md) · [아키텍처](docs/ARCHITECTURE.md) · [DB 설계](docs/DATABASE_DESIGN.md) |
+| 연동 | [QRadar](docs/QRADAR_INTEGRATION.md) · [SMTP](docs/SMTP_INTEGRATION.md) · [JDBC](docs/JDBC_INTEGRATION.md) |
+| 개발 | [로드맵](docs/ROADMAP.md) · [기여와 버전 관리](CONTRIBUTING.md) · [작업 지침](AGENTS.md) |
+| 공개 검토 | [공개 범위](docs/PUBLIC_REVIEW.md) · [서드파티 라이선스](THIRD_PARTY.md) · [배포 노트](RELEASE_NOTES.md) |

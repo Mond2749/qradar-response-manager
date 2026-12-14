@@ -1,0 +1,53 @@
+name: mock-checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mailpit:
+        image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+        ports:
+          - 11025:1025
+          - 18025:8025
+    env:
+      QRADAR_MODE: mock
+      QRM_HR_JDBC_ENABLED: "0"
+      QRM_TEST_MAILPIT: "1"
+      QRM_PROFILE: mock
+      QRM_ENVIRONMENT: mock
+      QRADAR_CONSOLE_URL: ""
+      QRADAR_SEC_TOKEN: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: python deploy/check_version.py
+      - run: python deploy/check_public.py
+      - name: Prepare backend virtual environment for Pytest and Playwright
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt pip-audit==2.10.1
+          echo "$GITHUB_WORKSPACE/backend/.venv/bin" >> "$GITHUB_PATH"
+      - run: QRM_JAVA_HOME="$JAVA_HOME" python -m pytest -q -rs
+      - run: pip-audit -r backend/requirements.txt
+      - run: npm ci --prefix frontend
+      - run: npm audit --prefix frontend
+      - run: npm run build --prefix frontend
+      - name: Check for Chrome
+        run: google-chrome --version
+      - run: npm test --prefix frontend
+      - run: npm run test:workflow --prefix frontend

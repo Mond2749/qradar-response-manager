@@ -6,7 +6,7 @@ import httpx
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from app import diagnostics as log
+from app import __version__, diagnostics as log
 from app.qradar.options import Options
 
 pytestmark = pytest.mark.anyio
@@ -32,6 +32,7 @@ async def test_local_only_masked_log_and_bundle(application, tmp_path, monkeypat
         fp.write(secret+"\n"+json.dumps(dict(row,message=secret,extra=secret,stack=secret))+"\n")
     async with local(application) as client:
         status = await client.get("status")
+        assert status.json()["checks"]["프로그램 버전"] == application.version
         assert status.json()["checks"]["TCP 443"]=="점검 전"
         assert status.headers["cache-control"]=="no-store"
         for file in ("../portable.json","backend.log","../error","config"):
@@ -43,6 +44,7 @@ async def test_local_only_masked_log_and_bundle(application, tmp_path, monkeypat
         assert not (await client.get("logs?file=error&level=WARN")).json()
     with zipfile.ZipFile(log.bundle({"프로세스":"중지"},tmp_path)) as archive:
         assert set(archive.namelist())=={"diagnosis.json","errors.log"}
+        assert json.loads(archive.read("diagnosis.json"))["version"] == application.version == __version__
         body = "".join(archive.read(n).decode() for n in archive.namelist())
         assert secret not in body and "RUNTIME" in body and str(tmp_path) not in body
 
@@ -102,7 +104,13 @@ async def test_rotation_and_debug(monkeypatch):
 
 
 async def test_mock_ariel_trace(api):
-    response = await api.post("integration/probe",json={"mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1})
+    preview = await api.post("integration/ariel/preview",json={
+        "mode":"mock","kind":"ariel","offense_id":7001,"policy_id":1,
+    })
+    assert preview.status_code == 200 and preview.headers["cache-control"] == "no-store"
+    assert "LIMIT" in preview.json()["query"] and "START " in preview.json()["query"]
+    assert not log.recent("aql")
+    response = await api.post("integration/ariel/confirm",json={"preview_id":preview.json()["preview_id"]})
     assert response.json()["success"]
     rows = log.recent("aql")
     assert {row["trace"] for row in rows}=={response.headers["x-request-id"]}

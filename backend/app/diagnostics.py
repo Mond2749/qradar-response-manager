@@ -13,9 +13,10 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.1.0"
+from . import __version__ as VERSION
+
 MODULES = ("startup", "preflight", "backend", "frontend", "postgresql", "migration",
-           "qradar_api", "aql", "workflow", "error")
+           "qradar_api", "aql", "workflow", "collection", "error")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
 MESSAGES = {
     "OK":"정상", "BEGIN":"실행 시작", "STOP":"종료 완료", "FILES":"필수 파일 확인",
@@ -36,6 +37,7 @@ MESSAGES = {
     "REQUEST":"요청 설정 또는 응답 형식 오류", "MIXED":"대상자 또는 범위 혼입 차단",
     "SEARCH":"검색 실행", "SEARCH_ERROR":"AQL 검색 실패", "CANCEL":"검색 취소",
     "CLEANUP":"임시 검색 정리", "PROBE":"연동 시험", "NETWORK":"TCP 및 인증서 점검",
+    "PREVIEW":"수집 미리보기", "FAILED":"수집 실패", "COMPLETE":"수집 완료",
 }
 ENDPOINTS = {"/api/help/versions", "/api/analytics/rules", "/api/siem/offenses", "/api/siem/offenses/{id}",
              "/api/config/event_sources/log_source_management/log_sources", "/api/ariel/searches",

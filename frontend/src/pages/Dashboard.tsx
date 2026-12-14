@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { Role } from "../Gate"
+import { useContext, useState } from 'react'
 import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, Clock3, Inbox, ListChecks, MessageSquareText, Percent, RefreshCw, Search, ShieldOff, Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { DetectionTable } from '../components/DetectionTable'
@@ -13,6 +14,7 @@ function sum(values: number[]) {
 
 function Metrics({ stats }: {stats: ProgressStats}) {
   const { counts } = stats
+  const viewer=useContext(Role)==='viewer'
   const metrics = [
     { label: '전체 소명 대상 건수', value: stats.total, icon: Users, tone: 'total', filter: '' },
     { label: '미완료 건수', value: stats.unfinished, icon: Inbox, tone: 'waiting', filter: '미완료' },
@@ -27,7 +29,8 @@ function Metrics({ stats }: {stats: ProgressStats}) {
   ]
   return <section aria-label="소명 진행 현황" className="metrics case-metrics">
     {metrics.map(({label, value, icon: Icon, tone, filter = label}) =>
-      <Link className={'panel metric ' + tone} key={label} to={filter ? '/responses?progress=' + encodeURIComponent(filter) : '/responses'}>
+      <Link className={'panel metric ' + tone} key={label} aria-disabled={viewer} tabIndex={viewer?-1:0}
+        onClick={e=>{if(viewer)e.preventDefault()}} to={viewer?'/' : filter ? '/reviews/all?progress=' + encodeURIComponent(filter) : '/reviews/all'}>
         <div className="flex items-center gap-2"><span className="tile"><Icon size={17}/></span><h2>{label}</h2></div>
         <p><strong>{value.toLocaleString('ko-KR')}</strong>{label === '소명 완료율' ? '%' : '건'}</p>
       </Link>)}
@@ -108,8 +111,21 @@ function ServiceChart({ rows }: { rows: Offense[] }) {
 }
 
 export function Dashboard() {
-  const [days, setDays] = useState(7)
+  const viewer=useContext(Role)==='viewer'
   const stats = useData<ProgressStats>('/subjects/stats')
+  return <div className="dashboard">
+    <PageTitle title="소명 업무 현황"/>
+    <Feedback error={stats.error}/>
+    <div className="flex gap-2 items-center flex-wrap">
+      <h2>소명 진행 현황</h2><span className="unit">전체 기간 · 미완료와 완료율 계산에서 소명 제외 건을 뺍니다.</span>
+    </div>
+    {stats.data && <Metrics stats={stats.data}/>}
+    {viewer?<p className="feedback">조회 전용 계정에서는 업무 현황과 서비스 상태를 확인할 수 있습니다.</p>:<RecentActivity/>}
+  </div>
+}
+
+function RecentActivity(){
+  const [days, setDays] = useState(7)
   const offenses = useData<Offense[]>('/offenses')
   const dates = Array.from({length:days}, (_,i) => dayKey(new Date(Date.now() - (days - 1 - i) * 86400000)))
   const data = dates.map(() => 0)
@@ -120,13 +136,8 @@ export function Dashboard() {
     return true
   })
   return (
-    <div className="dashboard">
-      <PageTitle title="대시보드"/>
-      <Feedback error={stats.error || offenses.error}/>
-      <div className="flex gap-2 items-center flex-wrap">
-        <h2>소명 진행 현황</h2><span className="unit">전체 기간 · 미완료와 완료율 계산에서 소명 제외 건을 뺍니다.</span>
-      </div>
-      {stats.data && <Metrics stats={stats.data}/>}
+    <>
+      <Feedback error={offenses.error}/>
       <div className="flex justify-between items-center">
         <h2>탐지 현황</h2>
         <label className="period">
@@ -149,6 +160,6 @@ export function Dashboard() {
         </div>
         <DetectionTable rows={active.slice(0,5)} />
       </section>
-    </div>
+    </>
   )
 }

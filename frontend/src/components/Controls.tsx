@@ -9,7 +9,14 @@ export function Dialog({ title, close, children }: { title: string; close: () =>
     return () => dialog.close()
   }, [])
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close}>
+    <dialog ref={ref} aria-label={title}
+      onKeyDown={e => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+          e.preventDefault()
+          if (!e.repeat) close()
+        }
+      }}
+      onCancel={e => {e.preventDefault(); close()}}>
       <div className="panel-title">
         <h2>{title}</h2>
         <button type="button" className="icon-button" onClick={close} aria-label="닫기"><X size={18}/></button>

@@ -1,29 +1,11 @@
-# QRadar Response Manager v0.1.0
+# QRadar Response Manager v1.0.0-rc.1
 
-2026-12-13 기준 Mock 중심의 로컬 개발·폐쇄망 검증판이다. 실제 업무 데이터와 운영 인증정보는 포함하지 않는다.
+가상 데이터로 검증한 사내 시험용 후보입니다. 공개 범위는 소스·문서·합성 예시입니다. 운영 전환과 정식 태그·릴리스는 사내 검증 이후에 결정합니다. 운영 DB 대신 새 데이터 폴더와 격리된 Compose 볼륨을 사용한다. 최초 관리자 설정, 수집·검토·발송·회신, JDBC, 오류 복구 순서는 COMPANY_VALIDATION_GUIDE.md를 따른다. Windows의 JDBC는 승인된 JDK와 Driver를 별도 공급해야 한다. Linux는 Docker Engine, Compose, TLS 인증서, 임의 DB 암호가 필요하다.
 
-## 포함된 기능과 배포판
+동일 Offense의 추가 이벤트는 자동으로 반영하지 않는다. 전체 정책 이관, 임의 AQL, 모든 실패 단계의 독립 재개, 완전한 감사·보존·키 관리와 실환경 검증은 미완료다. 별도 검증 결과와 HANDOVER.md를 확인한다. 자동 승인이나 자동 발송은 지원하지 않는다.
 
-- Mock 탐지 관리, 정책 분류 및 대상자별 데이터 분리
-- 소명 상태의 개별·일괄 변경, 변경 이력과 집계
-- Windows x64 Portable, Docker Offline, Offline Dev 패키징
-- Windows/Docker 진단, 로컬 로그, 마스킹된 진단 ZIP 생성
+주 메뉴는 대시보드, 탐지 관리, 소명 관리, 정책 및 템플릿, 환경 설정, 운영 관리 6개 그룹과 관리자 기준 25개 항목이다. 소명 통합 목록에서 단계 탭을 선택한다. 환경 설정 → SMTP 설정에서 발신자와 허용 범위를 관리한다. 수신자 주소록은 없으며 To와 CC를 건별로 입력한다.
 
-세 ZIP의 정확한 파일명, 크기, SHA-256은 배포 폴더의 `SHA256SUMS.txt`와 `DEPENDENCIES.json`을 확인한다. ZIP 내부 파일 무결성은 `FILES.sha256`으로 확인한다.
+수집 이력은 수집·매핑·Raw AQL·Summary AQL·대상자 분리·소명 생성 상태를 기록한다. 단일 서버에서 한 번에 한 작업을 실행한다. 같은 QRadar 원본의 Offense ID를 중복 저장하지 않는다. 인스턴스별 DB를 분리하고 같은 ID의 후속 이벤트를 자동 반영하지 않는다. 작업 실행 이력에서 실패 항목을 선택해 재처리한다. 완료 Raw를 보관한 작업은 설정이 일치할 때 재사용한다. 자동 병합은 꺼져 있으며 동일 시스템·정책·대상자의 검토 대기 건만 담당자가 묶는다.
 
-## 검증
-
-- Backend Pytest: 68 passed
-- 브라우저 테스트: 기본 4 passed, 소명/진단 업무 흐름 8 passed
-- Frontend TypeScript 검사와 Production Build: passed
-- 별도 PostgreSQL 테스트 DB에서 Backend 재시작 후 소명 상태와 이력 유지: passed
-- Windows Portable: 시스템 Python, Node.js/npm, PostgreSQL 도구, Docker를 PATH에서 제외하고 동봉 런타임으로 Mock/빈 프로필 기동, 진단, 로그 수집, 종료를 확인했다.
-- Docker Offline: 기존 개발 프로젝트와 분리된 테스트 프로젝트에서 이미지 오프라인 로드, Mock/빈 프로필, Health, 진단, 로그 ZIP, 종료를 확인했다.
-- Offline Dev: ZIP 내부 파일 해시 6,684개와 현재 소스 66개 파일의 일치를 확인했다. 별도 디렉터리에서 wheelhouse 기반 Python 설치, `pip check`, Pytest 68개, `npm ci --offline`, TypeScript 및 Production Build를 통과했다. npm은 esbuild 설치 스크립트 허용 목록 경고를 표시했지만 빌드에 성공했다.
-
-## 미완료 및 제한
-
-- 실제 QRadar Offense 수집 파이프라인은 구현되지 않았다. Real 모드는 수동 연결 진단용이며 이번 검증에서 운영 QRadar에 접속하지 않았다.
-- 메일 템플릿, 대상자별 Excel 생성, 검토·승인, 실제 메일 발송은 구현되지 않았다.
-- 사용자 인증, 사내 VDI 정책, 재부팅 후 데이터 보존, 운영 백업 복원은 검증 대상이 아니었다.
-- Windows 실행 환경의 VC++ 런타임이 필요할 수 있다. 런타임 DLL이 없는 Windows 환경은 검증하지 않았다.
+승인본 원본 전송, 중단 전송 확인 보류, 차수별 선택 증빙을 지원한다. 검증 환경에는 실제 SMTP를 허용하지 않는다. 12월 15일 사내 점검판은 배포 폴더의 TEST_RESULTS.md와 SHA256SUMS.txt를 확인한다. 이 점검판의 진단 도구에는 이전 버전 번호가 표시될 수 있다.

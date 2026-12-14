@@ -23,6 +23,8 @@ def local(request: Request, response: Response):
     except ValueError:
         allowed = False
     # Compose는 호스트 루프백에만 게시하며 컨테이너에서는 브리지 주소로 보인다.
+    if os.getenv("QRM_HTTPS")=="1" and getattr(request.state,"role",None)=="admin":
+        return
     if (not allowed or not request.client or request.headers.get("sec-fetch-site")=="cross-site" or
             (request.client.host not in loop and os.getenv("QRM_LOOPBACK_COMPOSE") != "1")):
         raise HTTPException(403, "로컬 콘솔에서만 사용할 수 있습니다.")

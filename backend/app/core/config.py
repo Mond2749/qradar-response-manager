@@ -24,3 +24,8 @@ class Settings(BaseSettings):
     postgres_db: str = "qrm_demo"
     postgres_user: str = "qrm_demo"
     postgres_password: str = Field("local-demo-only", repr=False)
+    qrm_hr_jdbc_enabled: bool = False
+    qrm_hr_allowed_hosts: str = ""
+    qrm_jdbc_driver_dir: str = ""
+    qrm_java_home: str = ""
+    qrm_jdbc_worker_classes: str = ""

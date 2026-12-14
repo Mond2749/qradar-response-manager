@@ -10,7 +10,8 @@ from ...aql import QueryError, execute
 from ...catalog import Name, PolicyInput, refresh_keywords
 from ...classification import classify, normalize, refresh_exclusions
 from ...database import DB, require
-from ...models import ExceptionCondition, Execution, LogSource, PolicySource, Rule, Offense
+from ...mock_query import run_select
+from ...models import ExceptionCondition, Execution, LogSource, PolicySource, Rule, Offense, Service
 
 router = APIRouter(tags=["시스템 설정과 AQL"])
 ID = Annotated[int, Field(gt=0, le=2147483647)]
@@ -19,6 +20,7 @@ ID = Annotated[int, Field(gt=0, le=2147483647)]
 class SourceInput(BaseModel):
     id: ID
     name: Name
+    source_type: str = Field("", max_length=150)
     action: Name
     service_id: ID | None = None
     active: bool = True
@@ -38,6 +40,8 @@ def add_source(data: SourceInput, db: DB):
 @router.put("/log-sources/{key}")
 def edit_source(key: int, data: SourceInput, db: DB):
     row = require(db, LogSource, key)
+    if data.id != key:
+        raise HTTPException(422, "로그소스 ID는 변경할 수 없습니다.")
     if data.service_id != row.service_id and db.scalar(select(PolicySource.policy_id).filter_by(source_id=key)):
         raise HTTPException(409, "연결된 정책에서 로그소스를 먼저 해제하세요.")
     for field, value in data.model_dump().items():
@@ -45,9 +49,27 @@ def edit_source(key: int, data: SourceInput, db: DB):
     return {"id": data.id}
 
 
+class BulkMapping(BaseModel):
+    source_ids: list[ID] = Field(min_length=1, max_length=500)
+    service_id: ID | None
+
+
+@router.post("/log-sources/mapping")
+def bulk_mapping(data: BulkMapping, db: DB):
+    if data.service_id:
+        require(db, Service, data.service_id)
+    ids = set(data.source_ids)
+    for key in sorted(ids):
+        row = require(db, LogSource, key)
+        if row.service_id != data.service_id and db.scalar(select(PolicySource.policy_id).filter_by(source_id=key)):
+            raise HTTPException(409, f"로그소스 #{key}의 정책 연결을 먼저 해제하세요.")
+        row.service_id = data.service_id
+    return {"updated": len(ids)}
+
+
 @router.post("/sync/{kind}")
 def synchronize(kind: Literal["rules", "sources"], db: DB, request: Request):
-    if request.app.state.empty_profile:
+    if request.app.state.empty_profile or request.app.state.connection.mode != "mock":
         raise HTTPException(409, "Mock 동기화는 별도의 시연 DB에서 실행하세요.")
     client = request.app.state.qradar
     records = asyncio.run(client.list_rules() if kind == "rules" else client.list_sources())
@@ -113,11 +135,13 @@ class Trial(BaseModel):
     user_id: str | None = None
     start: datetime | None = None
     end: datetime | None = None
-    stage: Literal["identity", "logs"] = "logs"
+    stage: Literal["identity", "logs", "summary"] = "logs"
 
 
 @router.post("/aql/{operation}")
 def trial(operation: Literal["preview", "test"], data: Trial, request: Request, db: DB):
+    if request.app.state.empty_profile or request.app.state.connection.mode != "mock":
+        raise HTTPException(409, "직접 실행은 Mock 전용입니다. Real은 연동 설정의 승인 절차를 사용하세요.")
     client = request.app.state.qradar
     raw = asyncio.run(client.get_event(data.offense_id))
     if not raw:
@@ -132,11 +156,18 @@ def trial(operation: Literal["preview", "test"], data: Trial, request: Request, 
         raise HTTPException(409, result.reason)
     config = data.policy.model_dump()
     config["id"] = data.policy_id
-    sources = {r["source_id"] for r in result.allowed}
+    registered = set(db.scalars(select(LogSource.id).where(
+        LogSource.service_id == config["service_id"], LogSource.active)))
+    sources = {r["source_id"] for r in result.allowed} & set(event["source_ids"])
+    if any(r["source_id"] is None for r in result.allowed):
+        sources.update(event["source_ids"])
+    sources &= registered
     if data.policy.source_ids:
         sources &= set(data.policy.source_ids)
-    rules = [r["id"] for r in result.allowed if r["source_id"] in sources]
+    rules = [r["id"] for r in result.allowed if r["source_id"] is None or r["source_id"] in sources]
     try:
+        if data.stage in ("logs", "summary"):
+            return run_select(db, client, config, event, sorted(sources), rules, data, operation == "preview")
         return asyncio.run(execute(db, client, config, event, sorted(sources), rules, data.stage,
                                    data.user_id, data.start, data.end, operation == "preview", True))
     except QueryError as exc:

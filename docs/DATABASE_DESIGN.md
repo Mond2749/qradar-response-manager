@@ -1,6 +1,20 @@
 # 데이터베이스 설계
 
+## v1.0.0-rc.1
+
+Alembic head f101ace11a01. subject_case의 review JSON은 검토 버전, 연결 관계, 개인별 초안과 회차별 변경 이력을 관리한다. mail_dispatch는 대상 키·승인 버전 고유 제약, 승인 스냅샷과 BYTEA 첨부, 결과를 보존한다. DB 덤프 하나에 첨부도 포함된다.
+
+rc_control은 계정별 salt와 scrypt 해시, 정책 변경 버전, 보존 기준, 마지막 완료 구간과 예약 상태를 저장한다. rc_audit에는 관리 API의 변경 시도 시각·계정·경로·결과를 남긴다. PostgreSQL 트리거가 일반 UPDATE·DELETE·TRUNCATE를 거부한다. DB 소유자의 우회까지 막는 외부 불변 저장소는 별도 과제다.
+
+## 이전 단계 기록
+
 이 문서는 전체 단계의 **논리 모델 제안**이다. STEP 3에서 실제로 적용한 [초기 마이그레이션](../backend/migrations/versions/79f06bde98f4_mock_collection_and_policy_management.py)과 [현재 테이블 및 논리 모델 대응 관계](STEP3.md)를 함께 참고한다. 승인과 발송 관련 엔터티는 후속 구현 대상이다.
+
+## STEP 6 Offense 보존
+
+Alembic d630fb5182aa는 offense.raw_json과 logsource_ids를 PostgreSQL JSONB로 저장한다. detected_at은 start_time 기준이다. description, offense_type, offense_source, qradar_status 및 first_persisted_time, last_updated_time, last_persisted_time, close_time을 별도 관리한다. 원본이 없던 기존 행은 정규화 값만 이관한다. 재수집하면 같은 ID의 최근 상세 원본을 유지한다. origin은 신규 수집의 Mock 구분 또는 콘솔 주소 해시다. 여러 인스턴스를 한 DB에서 관리하지 않는다.
+
+manual_policy_id는 담당자가 지정한 정책이며 변경 전후와 사유를 offense_decision에 남긴다. 기존 subject_case와 log_row는 재분류로 이관하지 않는다. 시스템의 하위 정책에는 Description 키워드·제외·비교 방식, 추출 설정에는 summary_aql 및 summary_fields를 추가한다. 로그소스의 source_type과 행위 유형은 별도 관리한다.
 
 ## STEP 3-1 추가 스키마
 

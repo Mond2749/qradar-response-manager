@@ -39,6 +39,13 @@ async def test_default_complete_reopen_and_history(api):
     assert history[0]["actor"] == "로컬 담당자" and history[0]["reason"] == "재오픈"
     assert history[2]["changed_at"] and history[2]["review_comment"] == "확인"
     assert "response_text" not in (await api.get("subjects/history")).json()[0]
+    await change(api, [opened], "소명 완료", reason="재완료")
+    tracked = next(item for item in (await api.get("subjects")).json() if item["id"] == row["id"])
+    assert tracked["first_completed_at"] and tracked["last_completed_at"] >= tracked["first_completed_at"]
+    assert tracked["last_status_changed_at"] == tracked["last_completed_at"]
+    assert len((await api.get(f'subjects/history?subject_id={row["id"]}')).json()) == 4
+    filtered = await api.get("subjects/history?q=재완료&sort=offense_id&direction=asc")
+    assert len(filtered.json()) == 1 and filtered.json()[0]["reason"] == "재완료"
 
 
 async def test_atomic_batch_and_stale_edits(api):
@@ -100,9 +107,17 @@ async def test_kst_filter_and_offense_block(api, engine):
     await api.post("offenses/collect")
     with Session(engine) as db, db.begin():
         db.get(Offense, 7001).detected_at = datetime(2026, 1, 1, 15, tzinfo=timezone.utc)
+        from app.models import Subject
+        subject = db.query(Subject).filter_by(offense_id=7001).first()
+        assert subject.requested_at is None
+        subject.requested_at = datetime(2026, 1, 1, 15, tzinfo=timezone.utc)
     assert len((await api.get("subjects?start=2026-01-02&end=2026-01-02&q=DEMO-A")).json()) == 1
     assert (await api.get("subjects?end=2026-01-01")).json() == []
     assert (await api.get("subjects?start=2026-01-02&end=2026-01-01")).status_code == 422
+    requested = await api.get("subjects?date_by=requested_at&start=2026-01-02&end=2026-01-02")
+    assert len(requested.json()) == 1
+    assert (await api.get("subjects?date_by=invalid")).status_code == 422
+    assert (await api.get("subjects?sort=invalid")).status_code == 422
     rows = await cases(api)
     await change(api, rows[:1], "소명 진행 중")
     await api.post("exceptions", json={"rule_id": 3101, "reason": "예외"})

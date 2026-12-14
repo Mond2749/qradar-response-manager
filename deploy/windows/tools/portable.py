@@ -48,6 +48,13 @@ os.environ.update(QRM_PROFILE=PROFILE, QRM_ROOT=str(ROOT), QRM_DATA=str(DATA),
                   QRM_LOG_MB=str(SETTINGS.get("log_max_mb",10)),
                   QRM_LOG_BACKUPS=str(SETTINGS.get("log_backups",5)),
                   PATH=str(BIN)+";"+str(PY.parent)+";"+os.environ["PATH"])
+os.environ["QRM_ENVIRONMENT"] = "mock" if PROFILE=="mock" else str(SETTINGS.get("QRM_ENVIRONMENT","validation"))
+if SETTINGS.get("QRM_REPLY_EVIDENCE")=="1":
+    os.environ["QRM_REPLY_EVIDENCE"]="1"
+for option in ("QRM_SMTP_HOSTS","QRM_SMTP_CA","QRM_QRADAR_HOSTS","QRM_HR_JDBC_ENABLED",
+               "QRM_HR_ALLOWED_HOSTS","QRM_JAVA_HOME","QRM_JDBC_DRIVER_DIR"):
+    if PROFILE!="mock" and SETTINGS.get(option):
+        os.environ[option]=str(SETTINGS[option])
 
 
 ACTION = sys.argv[1]
@@ -96,8 +103,9 @@ def credentials():
     if not KEY.exists():
         if CLUSTER.exists():
             raise RuntimeError("DB가 존재하나 계정 키가 없습니다. 복구 전 재초기화하지 않습니다.")
+        encrypted = protect(json.dumps([secrets.token_urlsafe(36), secrets.token_urlsafe(36)]).encode())
         with KEY.open("xb") as out:
-            out.write(protect(json.dumps([secrets.token_urlsafe(36), secrets.token_urlsafe(36)]).encode()))
+            out.write(encrypted)
     return json.loads(protect(KEY.read_bytes(), True))
 
 

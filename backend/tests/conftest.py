@@ -36,6 +36,7 @@ def application(engine):
     app = create_app(Settings(qradar_mode="mock", qradar_console_url="", qradar_sec_token="",
                               qradar_ca_file="", qradar_version=""))
     app.state.engine = engine
+    app.state.fixture = True
     app.state.test_transport = httpx.MockTransport(lambda _: pytest.fail("모의 응답이 필요합니다."))
     return app
 

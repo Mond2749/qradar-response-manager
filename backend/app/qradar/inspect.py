@@ -1,9 +1,11 @@
 """실제 응답의 값은 요청 범위 안에서만 사용한다."""
+import hashlib
+import json
 from datetime import datetime, timezone
 from time import monotonic
 
 from .. import diagnostics as log
-from ..aql import QueryError, render
+from ..aql import QueryError, bounded_query, render
 from .live import OFFENSES, RULES, SEARCHES, SOURCES, VERSIONS, RemoteError
 
 PATHS = {"auth": VERSIONS, "offenses": OFFENSES, "rules": RULES, "sources": SOURCES, "ariel": SEARCHES}
@@ -42,6 +44,26 @@ def normalize_offense(row):
     }
 
 
+def offense_scope_signature(row, normalized):
+    rules = []
+    for entry in row.get("rules") or []:
+        item = entry if isinstance(entry, dict) else {"id": entry}
+        rules.append({
+            "id": item.get("id") if type(item.get("id")) is int else None,
+            "name": item.get("name") if isinstance(item.get("name"), str) else None,
+            "source_id": item.get("source_id") if type(item.get("source_id")) is int else None,
+            "mock_default": item.get("mock_default") if type(item.get("mock_default")) is bool else None,
+        })
+    scope = {
+        "normalized": normalized,
+        "description": row.get("description") if isinstance(row.get("description"), str) else None,
+        "source_ip": row.get("source_ip") if isinstance(row.get("source_ip"), str) else None,
+        "rules": rules,
+    }
+    encoded = json.dumps(scope, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf8")).hexdigest()
+
+
 def structure(value, depth=0):
     if depth >= 6:
         return "…"
@@ -74,7 +96,7 @@ def mapped_rows(rows, policy, sources, requested, report):
     report["subjects"] = len(subjects)
 
 
-async def policy_search(client, options, policy, probe, authorize):
+async def policy_search(client, options, policy, probe, authorize, expected=None):
     if not policy or not probe.offense_id:
         raise QueryError("정책과 Offense ID를 선택하세요.")
     raw = await client.get_event(probe.offense_id)
@@ -93,6 +115,19 @@ async def policy_search(client, options, policy, probe, authorize):
     query, selected, uid, _, _ = render(policy, event, sources, "logs", probe.user_id)
     if not uid and probe.user_id:
         raise QueryError("이 정책에는 User ID 조건이 없습니다. 입력을 비우거나 사용자 기반 정책을 선택하세요.")
+    result_limit = min(policy["max_rows"], options.max_rows)
+    timeout_seconds = min(policy["timeout"], options.search_timeout)
+    current_scope = {
+        "query": query,
+        "source_ids": selected,
+        "user_id": uid,
+        "execution_query": bounded_query(query, selected, result_limit),
+        "max_rows": result_limit,
+        "timeout_seconds": timeout_seconds,
+        "offense_signature": offense_scope_signature(raw, normalized),
+    }
+    if expected and current_scope != expected:
+        raise QueryError("미리보기 이후 AQL 또는 대상 범위가 변경됐습니다. 다시 미리보기 하세요.")
     result = await client.query_logs(event_id=str(event["id"]), aql=query, plan=policy, event=event,
                                      source_ids=sources, user_id=uid)
     if result.state != "complete":
@@ -102,12 +137,12 @@ async def policy_search(client, options, policy, probe, authorize):
     return result.rows, selected, uid
 
 
-async def inspect(client, options, probe, policy, authorize):
+async def inspect(client, options, probe, policy, authorize, expected=None):
     token = log.SEARCH.set(log.new_id() if probe.kind=="ariel" else "")
     try:
         if probe.kind=="ariel":
             log.event("aql","SEARCH",state="BEGIN",policy_id=probe.policy_id,masked=True)
-        report = await _inspect(client,options,probe,policy,authorize)
+        report = await _inspect(client,options,probe,policy,authorize,expected)
         code = log.query_outcome(report["error"])
         if probe.kind=="ariel":
             log.query_end(code,probe.policy_id,report["count"],report["elapsed_ms"],getattr(client,"last_key",None))
@@ -120,7 +155,7 @@ async def inspect(client, options, probe, policy, authorize):
         log.SEARCH.reset(token)
 
 
-async def _inspect(client, options, probe, policy, authorize):
+async def _inspect(client, options, probe, policy, authorize, expected=None):
     start = monotonic()
     path = PATHS[probe.kind]
     report = {"path": path, "success": False, "fields": [], "count": 0, "error": None}
@@ -139,7 +174,7 @@ async def _inspect(client, options, probe, policy, authorize):
                 rows = (await client.list_events()).rows[:min(5, options.max_rows)]
             report["normalized"] = [normalize_offense(r) for r in rows]
         elif probe.kind == "ariel":
-            rows, selected, uid = await policy_search(client, options, policy, probe, authorize)
+            rows, selected, uid = await policy_search(client, options, policy, probe, authorize, expected)
         else:
             method = client.list_rules if probe.kind == "rules" else client.list_sources
             rows = (await method(probe.offset)).rows[:options.max_rows]

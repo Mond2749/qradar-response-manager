@@ -198,3 +198,28 @@ td.empty { text-align: center; color: var(--muted); height: 255px; }
   .case-metrics .metric { padding: 10px; }
   .case-metrics .tile { display: none; }
 }
+
+.brand small.release { font-size: 11px; font-weight: 500; letter-spacing: .4px; margin-top: 7px; }
+nav a { font-size: 14px; gap: 9px; padding-inline: 10px; }
+nav a svg { flex-shrink: 0; }
+nav a span { white-space: nowrap; }
+
+.login-page { min-height:100dvh; display:grid; place-items:center; padding:24px 0; background:linear-gradient(155deg,#112b48 0%,#193f68 45%,#e4ebf7 45%); }
+.access-form { width:min(440px,calc(100% - 32px)); margin:auto; padding:clamp(22px,5vw,36px); box-shadow:0 16px 40px #0c234526; }
+.access-form h1 { font-size:24px; font-weight:740; }
+.access-form p,.access-form small { color:var(--muted); line-height:1.6; overflow-wrap:anywhere; }
+.access-form input { height:44px; }
+.access-form .primary { min-height:44px; }
+.access-form .btn { width:100%; }
+.account-tools > span { max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account-tools button { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; font-size:13px; padding:5px 9px; background:var(--surface); border-radius:6px; border:1px solid var(--line); }
+.account-tools button:hover { color:var(--blue); }
+@media (max-width:900px) {
+  .account-tools > span, .account-tools button:not(:last-child) { display:none; }
+}
+@media (max-width:500px) {
+  header > div:first-child { min-width:0; }
+  header strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header > div:last-child { flex-shrink:0; gap:5px; }
+  .account-tools button { padding-inline:5px; }
+}

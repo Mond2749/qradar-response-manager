@@ -4,6 +4,9 @@ from uuid import uuid4
 
 from .base import QRadarClient, QueryResult
 
+# 동일 프로세스의 진단 미리보기와 승인에서 같은 가상 Offense 시각을 사용한다.
+DEMO_START = datetime.now(timezone.utc).replace(microsecond=0)
+
 RULES = {
     3101: "CandyTops 문서 내보내기",
     3102: "기타 파일 접근",
@@ -50,7 +53,7 @@ class MockQRadarClient(QRadarClient):
     def __init__(self, demo=False, scenario=None):
         self.scenario = scenario
         self.demo = demo
-        self.now = datetime.now(timezone.utc).replace(microsecond=0)
+        self.now = DEMO_START
         self.searches = OrderedDict()
 
     async def versions(self):
@@ -63,9 +66,9 @@ class MockQRadarClient(QRadarClient):
     async def cleanup_search(self, search_id):
         self.searches.pop(search_id, None)
 
-    async def list_events(self):
+    async def list_events(self, *, offset=0, limit=None):
         if self.scenario:
-            return QueryResult((self.scenario,))
+            return QueryResult((self.scenario,)[offset:offset + limit if limit is not None else None])
         if not self.demo:
             return QueryResult()
         events = []
@@ -80,9 +83,14 @@ class MockQRadarClient(QRadarClient):
                 "log_sources": [{"id": sid} for sid in dict.fromkeys(s for _, s in pairs)],
                 "offense_source": "demo-a", "offense_type": "mock_user",
                 "start_time": moment.isoformat(), "last_updated_time": moment.isoformat(),
-                "source_ip": "192.0.2.10",
+                "source_ip": "192.0.2.10", "status": "OPEN", "event_count": len(pairs),
+                "first_persisted_time": (moment + timedelta(seconds=1)).isoformat(),
+                "last_persisted_time": (moment + timedelta(seconds=2)).isoformat(), "close_time": None,
+                "flow_count": 0, "source_count": len(pairs), "username_count": 1,
+                "magnitude": 4, "severity": 3, "credibility": 5, "relevance": 4,
+                "categories": ["합성 탐지"], "domain_id": 0,
             })
-        return QueryResult(tuple(events))
+        return QueryResult(tuple(events[offset:offset + limit if limit is not None else None]))
 
     async def list_rules(self, offset=0):
         return QueryResult(tuple({"id": k, "name": v} for k, v in (RULES | EXTRA).items())[offset:] if self.demo else ())
