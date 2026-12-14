@@ -13,7 +13,8 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "0.1.0"
+from . import __version__ as VERSION
+
 MODULES = ("startup", "preflight", "backend", "frontend", "postgresql", "migration",
            "qradar_api", "aql", "workflow", "collection", "error")
 LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")

@@ -1,4 +1,5 @@
 """공개 후보의 추적 파일·모든 참조의 Git 객체·배포 파일명과 평문 패턴을 검사한다."""
+import argparse
 import re
 import subprocess
 from pathlib import Path
@@ -18,16 +19,20 @@ review = {
     "profile":rb"(?i)[a-z]:[\\/]users[\\/][^\\/\s]+",
     "local-label":"캔디탑스".encode(),
 }
-forbidden=re.compile(r"(?i)(?:^|/)(?:\.env(?!\.example$)|\.git|data|backups?|logs?)(?:$|/)|\.(?:xlsx?|sqlite3?|pfx|pwd|key|dpapi|pem|dump|eml|log|bak|jks)$")
+forbidden=re.compile(
+    r"(?i)(?:^|/)(?:\.env(?!\.example$)(?:\.[^/]*)?|\.git|data|pgdata|backups?|logs?|secrets|uploads|attachments)(?:$|/)"
+    r"|\.(?:xlsx?|xlsm|csv|sqlite3?|db|pfx|p12|pwd|key|dpapi|pem|dump|eml|msg|log|bak|jks|har|sql\.gz)$"
+)
+archives=re.compile(r"(?i)\.(?:zip|7z|tar|tar\.gz|tgz)$")
 hits=set()
 manual=set()
 count=0
 
 
-def check(name,data):
+def check(name,data,*,repository=False):
     global count
     count+=1
-    if forbidden.search(name) or name.startswith("/") or ".." in Path(name).parts:
+    if forbidden.search(name) or (repository and archives.search(name)) or name.startswith("/") or ".." in Path(name).parts:
         hits.add(("path",name))
     if b"\x00" in data[:8192]:
         return
@@ -43,11 +48,11 @@ def git(*args):
     return subprocess.check_output(["git",*args])
 
 
-def source():
+def source(history=("--all",)):
     for f in git("ls-files","-co","--exclude-standard","-z").decode().split("\0"):
         if f and Path(f).is_file():
-            check(f,Path(f).read_bytes())
-    objects=git("rev-list","--objects","--all").splitlines()
+            check(f,Path(f).read_bytes(),repository=True)
+    objects=git("rev-list","--objects",*history).splitlines()
     with subprocess.Popen(["git","cat-file","--batch"],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
         for item in objects:
             key,_,name=item.partition(b" ")
@@ -57,14 +62,22 @@ def source():
             data=proc.stdout.read(int(size))
             proc.stdout.read(1)
             if kind in (b"blob",b"commit",b"tag"):
-                check(name.decode(errors="replace") or "commit:"+key.decode()[:9],data)
+                check(name.decode(errors="replace") or "commit:"+key.decode()[:9],data,repository=True)
         proc.stdin.close()
 
 
 if __name__=="__main__":
-    if len(sys.argv)==1:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--branches-tags",action="store_true",help="로컬 도구 체크포인트를 제외한 브랜치·태그 비교")
+    parser.add_argument("archives",nargs="*")
+    args=parser.parse_args()
+    if args.branches_tags and args.archives:
+        parser.error("Git 이력과 배포 파일 검사는 따로 실행하세요.")
+    if args.branches_tags:
+        source(("--branches","--remotes","--tags","HEAD"))
+    elif not args.archives:
         source()
-    for file in sys.argv[1:]:
+    for file in args.archives:
         if file.endswith(".zip"):
             with ZipFile(file) as z:
                 for name in z.namelist():

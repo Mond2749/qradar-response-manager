@@ -6,7 +6,7 @@ from threading import Lock
 from fastapi import FastAPI
 
 from .api.v1 import router, diagnostic, hr
-from . import diagnostics, access
+from . import __version__, diagnostics, access
 from .core.config import Settings
 from .core.errors import register_handlers
 from .qradar import create_client
@@ -21,7 +21,7 @@ def create_app(settings: Settings) -> FastAPI:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     web = os.getenv("QRM_STATIC_DIR")
-    app = FastAPI(title="QRadar Response Manager", version="1.0.0-rc.1",
+    app = FastAPI(title="QRadar Response Manager", version=__version__,
                   docs_url=None if web else "/docs", redoc_url=None if web else "/redoc")
     app.middleware("http")(access.protect)
     app.middleware("http")(diagnostic.trace)

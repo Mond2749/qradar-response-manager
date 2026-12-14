@@ -14,12 +14,14 @@ from pathlib import Path
 from prepare import BASE, BUILD, DOWNLOAD, ROOT, ORIGINS, digest
 
 HERE = ROOT/"deploy"
-PORTABLE = {"--rc-portable":"rc1","--step6-portable": "step6", "--step8-portable": "step8", "--step10-portable": "step10"}.get(sys.argv[1]) if len(sys.argv) == 2 else None
+CURRENT = json.loads((ROOT / "frontend/package.json").read_text("utf-8"))["version"]
+RC = CURRENT.partition("-")[2].replace(".", "") or "stable"
+PORTABLE = {"--rc-portable":RC,"--step6-portable": "step6", "--step8-portable": "step8", "--step10-portable": "step10"}.get(sys.argv[1]) if len(sys.argv) == 2 else None
 OUT = BUILD/(f"{PORTABLE}-portable" if PORTABLE else "release")
-if PORTABLE=="rc1" and os.getenv("QRM_RC_BUILD"):
+if PORTABLE==RC and os.getenv("QRM_RC_BUILD"):
     OUT = Path(os.environ["QRM_RC_BUILD"]).resolve()/"windows"
 PACKAGE_RUNTIME = Path(os.environ.get("QRM_PACKAGE_RUNTIME", BASE))
-VERSION = "1.0.0-rc.1" if PORTABLE=="rc1" else f"0.2.0-{PORTABLE}" if PORTABLE else "0.1.0"
+VERSION = CURRENT if PORTABLE==RC else f"0.2.0-{PORTABLE}" if PORTABLE else "0.1.0"
 PRODUCT = f"qradar-response-manager-v{VERSION}"
 OUT.mkdir(parents=True,exist_ok=True)
 FRONT = BUILD/"frontbuild"
@@ -103,14 +105,14 @@ def package(kind):
     for name in ("QRADAR_INTEGRATION.md","HANDOVER.md","TROUBLESHOOTING.md"):
         files[name] = ROOT/"docs"/name
     files["DEPENDENCIES.json"] = OUT/"DEPENDENCIES.json"
-    if PORTABLE not in ("step8", "step10","rc1"):
+    if PORTABLE not in ("step8", "step10",RC):
         files["RELEASE_NOTES.md"] = ROOT/"RELEASE_NOTES.md"
     files[".env.example"] = ROOT/".env.example"
     files["licenses/pretendard.txt"] = DOWNLOAD/"pretendard-LICENSE.txt"
     for f in sorted((FRONT/"node_modules").rglob("LICENSE*")):
         if f.is_file():
             files["licenses/npm/"+f.relative_to(FRONT/"node_modules").as_posix()] = f
-    if PORTABLE=="rc1":
+    if PORTABLE==RC:
         files["backend/jdbc/Worker.java"]=ROOT/"backend/jdbc/Worker.java"
         for name in ("COMPANY_VALIDATION_GUIDE.md","SMTP_INTEGRATION.md","JDBC_INTEGRATION.md","DEPLOYMENT.md","MOCK_QUICKSTART.md"):
             files[name]=ROOT/"docs"/name
@@ -190,8 +192,8 @@ def package(kind):
 
 
 def checksums():
-    notes = "HANDOVER.md" if PORTABLE in ("step8", "step10","rc1") else "RELEASE_NOTES.md"
-    shutil.copy2(ROOT/("docs" if PORTABLE in ("step8", "step10","rc1") else "")/notes, OUT/notes)
+    notes = "HANDOVER.md" if PORTABLE in ("step8", "step10",RC) else "RELEASE_NOTES.md"
+    shutil.copy2(ROOT/("docs" if PORTABLE in ("step8", "step10",RC) else "")/notes, OUT/notes)
     names = (
         "DEPENDENCIES.json",
         notes,

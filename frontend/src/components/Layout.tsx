@@ -4,6 +4,7 @@ import { ChevronRight, FlaskConical, Moon, PanelLeft, Sun, UserRound, X } from '
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { groups, secondary } from '../navigation'
 import { ApiStatus } from './ApiStatus'
+import { version } from '../../package.json'
 
 export function Layout() {
   const { pathname } = useLocation()
@@ -50,7 +51,7 @@ export function Layout() {
         <div className="brand">
           <Link to="/" aria-label="QRadar Response Manager" className="flex items-center gap-2.5">
             <img src="/mark.svg" alt="" width="33" />
-            <span>QRadar<small>Response Manager</small><small className="release">v1.0.0-rc.1</small></span>
+            <span>QRadar<small>Response Manager</small><small className="release">v{version}</small></span>
           </Link>
           <button className="icon-button mobile-close" aria-label="사이드바 닫기" onClick={toggleMenu}><X /></button>
         </div>

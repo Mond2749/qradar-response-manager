@@ -11,10 +11,12 @@ root=Path(__file__).resolve().parents[2]
 build=root/"build"
 candidate=Path(os.environ["QRM_RC_BUILD"]).resolve() if os.getenv("QRM_RC_BUILD") else None
 linux=(candidate or build/"rc")/"linux"
-release=(candidate or build)/"v1.0.0-rc.1"
+version=json.loads((root/"frontend/package.json").read_text("utf8"))["version"]
+profile=version.partition("-")[2].replace(".", "") or "stable"
+release=(candidate or build)/f"v{version}"
 release.mkdir(exist_ok=True)
-win=candidate/"windows" if candidate else build/"vdi/rc1-portable"
-base="qradar-response-manager-v1.0.0-rc.1"
+win=candidate/"windows" if candidate else build/f"vdi/{profile}-portable"
+base=f"qradar-response-manager-v{version}"
 
 
 def digest(path):
@@ -41,7 +43,9 @@ def create():
         (linux/"pgjdbc-LICENSE.txt").write_bytes(archive.read("META-INF/LICENSE"))
     files["pgjdbc-LICENSE.txt"]=linux/"pgjdbc-LICENSE.txt"
     sbom=json.loads((win/"DEPENDENCIES.json").read_text("utf8"))
-    sbom["docker"]=[{"name":k,"id":v} for k,v in zip(["qrm-api:1.0.0-rc.1","qrm-proxy:1.0.0-rc.1","qrm-postgres:1.0.0-rc.1"],
+    if sbom["version"] != version:
+        raise ValueError("Windows와 Linux 패키지의 버전이 다릅니다.")
+    sbom["docker"]=[{"name":f"qrm-{k}:{version}","id":v} for k,v in zip(["api","proxy","postgres"],
         (linux/"imageids.txt").read_text().splitlines(),strict=True)]
     sbom["images_tar_sha256"]=digest(linux/"images.tar")
     sbom["jdbc"]={"driver":"pgJDBC 42.7.15","hash":digest(build/"rc/pg.jar"),"jdk":"Temurin 21.0.13.1+2"}
