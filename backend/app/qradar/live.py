@@ -132,12 +132,14 @@ class LiveQRadarClient(QRadarClient):
     async def versions(self):
         return self._rows(await self._call("GET", VERSIONS, discover=True), 500)
 
-    async def list_events(self, *, offset=0, limit=None):
+    async def list_events(self, *, offset=0, limit=None, period=None):
         if self.options is None:
             raise NotImplementedError("연결 설정이 필요합니다.")
         n = min(5 if limit is None else limit, self.options.max_rows)
-        return self._rows(await self._call("GET", OFFENSES, offset=offset, limit=n,
-                                           params={"sort": "-start_time"}), n)
+        params = {"sort": "-start_time"}
+        if period is not None:
+            params["filter"] = f"start_time >= {int(period[0])} and start_time <= {int(period[1])}"
+        return self._rows(await self._call("GET", OFFENSES, offset=offset, limit=n, params=params), n)
 
     async def get_event(self, key):
         data = await self._call("GET", f"{OFFENSES}/{int(key)}")

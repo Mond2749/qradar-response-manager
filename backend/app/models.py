@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, func, JSON, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy import Text, CheckConstraint, func, JSON, DateTime, ForeignKey, ForeignKeyConstraint, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -29,6 +30,10 @@ class Policy(Base):
     description: Mapped[str] = mapped_column(default="")
     severity: Mapped[str] = mapped_column(default="중간")
     active: Mapped[bool] = mapped_column(default=True)
+    description_keywords: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    exclude_keywords: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    keyword_mode: Mapped[str] = mapped_column(default="contains", server_default="contains")
+    keyword_logic: Mapped[str] = mapped_column(default="OR", server_default="OR")
     keywords: Mapped[list] = mapped_column(JSON, default=list)
     mail_template: Mapped[str | None]
     summary_template: Mapped[str | None]
@@ -39,6 +44,8 @@ class Policy(Base):
 class Extraction(Base):
     __tablename__ = "extraction"
     policy_id: Mapped[int] = mapped_column(ForeignKey("policy.id", ondelete="CASCADE"), primary_key=True)
+    summary_aql: Mapped[str] = mapped_column(default="", server_default="")
+    summary_fields: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     aql: Mapped[str] = mapped_column(default="")
     identity_mode: Mapped[str] = mapped_column(default="events", server_default="events")
     offense_field: Mapped[str] = mapped_column(default="offense_source", server_default="offense_source")
@@ -77,6 +84,18 @@ class Offense(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     rule_id: Mapped[int | None] = mapped_column(ForeignKey("qradar_rule.id"))
+    raw_json: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    description: Mapped[str | None]
+    offense_type: Mapped[str | None]
+    offense_source: Mapped[str | None]
+    qradar_status: Mapped[str | None]
+    logsource_ids: Mapped[list | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    first_persisted_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_updated_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_persisted_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    origin: Mapped[str | None]
+    manual_policy_id: Mapped[int | None] = mapped_column(ForeignKey("policy.id"))
     event: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     reason: Mapped[str] = mapped_column(default="", server_default="")
     service_id: Mapped[int | None] = mapped_column(ForeignKey("service.id"))
@@ -111,7 +130,7 @@ class HRConnectionSettings(Base):
     username: Mapped[str] = mapped_column(default="", server_default="")
     timeout_seconds: Mapped[int] = mapped_column(default=10, server_default="10")
     max_rows: Mapped[int] = mapped_column(default=1000, server_default="1000")
-    sql: Mapped[str] = mapped_column(default="", server_default="")
+    sql: Mapped[str] = mapped_column(Text, default="", server_default="")
     field_mapping: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
 
 
@@ -216,6 +235,7 @@ class LogSource(Base):
     __tablename__ = "log_source"
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str]
+    source_type: Mapped[str] = mapped_column(default="", server_default="")
     action: Mapped[str]
     service_id: Mapped[int | None] = mapped_column(ForeignKey("service.id"), index=True)
     active: Mapped[bool] = mapped_column(default=True)

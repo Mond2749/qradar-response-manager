@@ -32,6 +32,12 @@ class PolicyInput(ServiceInput):
     max_rows: int = Field(500, ge=1, le=10000)
     timeout: int = Field(15, ge=1, le=120)
     severity: Literal["낮음", "중간", "높음", "긴급"] = "중간"
+    description_keywords: list[Name] = Field(default_factory=list, max_length=50)
+    exclude_keywords: list[Name] = Field(default_factory=list, max_length=50)
+    keyword_mode: Literal["contains", "exact"] = "contains"
+    keyword_logic: Literal["AND", "OR"] = "OR"
+    summary_aql: str = Field("", max_length=10000)
+    summary_fields: list[Name] = Field(default_factory=list, max_length=100)
     keywords: list[Name] = Field(default_factory=list, max_length=50)
     mail_template: Name | None = None
     excel_template: Name | None = None
@@ -47,7 +53,7 @@ def policy_data(policy: Policy, extraction: Extraction):
     db = Session.object_session(policy)
     sources = db.scalars(select(PolicySource.source_id).filter_by(policy_id=policy.id)).all()
     rules = db.scalars(select(RuleMapping.rule_id).filter_by(policy_id=policy.id, source="manual")).all()
-    return {"id": policy.id, "source_ids": sources, "rule_ids": rules, **{
+    return {"id": policy.id, "source_ids": sorted(sources), "rule_ids": sorted(rules), **{
         name: getattr(extraction if name in Extraction.__table__.columns else policy, name)
         for name in PolicyInput.model_fields if name not in {'source_ids', 'rule_ids'}
     }}

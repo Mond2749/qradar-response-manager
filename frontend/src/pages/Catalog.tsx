@@ -15,6 +15,7 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
   const [system, setSystem] = useState(policy?.service_id)
   const [mode, setMode] = useState(policy?.identity_mode ?? 'events')
   const [query, setQuery] = useState(policy?.aql || events)
+  const [summaryFields, setSummaryFields] = useState(policy?.summary_fields.join(', ') ?? '')
   const [fields, setFields] = useState(policy?.fields.join(', ') ?? 'marker, action')
   const sources = useData<Source[]>('/log-sources')
   const rules = useData<Rule[]>('/rules')
@@ -28,6 +29,19 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
     </select></label>
     <label className="span-all">소명내역<input name="explanation" defaultValue={policy?.explanation}/></label>
     <label>설명<input name="description" defaultValue={policy?.description} /></label>
+    <label className="span-all">Description 키워드 · 쉼표로 구분
+      <input name="description_keywords" defaultValue={policy?.description_keywords.join(', ')} placeholder="예시  고객조회, 과다"/>
+    </label>
+    <label>문자열 비교<select name="keyword_mode" defaultValue={policy?.keyword_mode}>
+      <option value="contains">포함</option><option value="exact">전체 일치</option>
+    </select></label>
+    <label>키워드 결합<select name="keyword_logic" defaultValue={policy?.keyword_logic}>
+      <option>OR</option><option>AND</option>
+    </select></label>
+    <label className="span-all">제외 키워드 · 하나라도 포함되면 제외
+      <input name="exclude_keywords" defaultValue={policy?.exclude_keywords.join(', ')}/>
+    </label>
+    <small className="span-all">시스템에 Description 조건을 등록하면 해당 시스템은 활성 Description 정책으로만 분류합니다. 기존 룰 전용 정책도 함께 검토하세요.</small>
     <label className="span-all">자동 매핑 키워드 · 쉼표로 구분
       <input name="keywords" defaultValue={policy?.keywords.join(', ')} placeholder="룰 이름에 포함된 단어 중 하나와 일치" />
     </label>
@@ -69,9 +83,14 @@ function PolicyFields({ policy, services }: { policy?: Policy; services: Service
     <label>조회 기간 (분)<input name="minutes" type="number" required min="1" max="10080" defaultValue={policy?.minutes ?? 60}/></label>
     <label>최대 결과 (건)<input name="max_rows" type="number" required min="1" max="10000" defaultValue={policy?.max_rows ?? 500}/></label>
     <label>타임아웃 (초)<input name="timeout" type="number" required min="1" max="120" defaultValue={policy?.timeout ?? 15}/></label>
-    <label className="span-all">원본 로그 추출 AQL
+    <label className="span-all">Raw · 원본 로그 추출 AQL
       <textarea required name="aql" rows={4} value={query} onChange={e => setQuery(e.target.value)}/></label>
-    <QueryTest policy={policy} fields={fields} setFields={setFields}/>
+    <label className="span-all">Summary AQL · Mock 사용자별 건수
+      <textarea name="summary_aql" rows={3} defaultValue={policy?.summary_aql}
+        placeholder={'SELECT user_id, COUNT(*) AS total FROM events WHERE INOFFENSE({{offense_id}}) GROUP BY user_id ' + period}/></label>
+    <label className="span-all">Summary 필드 · 쉼표로 구분
+      <input name="summary_fields" value={summaryFields} onChange={e => setSummaryFields(e.target.value)}/></label>
+    <QueryTest policy={policy} fields={fields} setFields={setFields} summaryFields={summaryFields} setSummaryFields={setSummaryFields}/>
     <label className="span-all">추출 필드 · 쉼표로 구분
       <input name="fields" value={fields} onChange={e => setFields(e.target.value)} /></label>
     <label className="span-all">집계 조건 · JSON 객체 (설정만 저장)
@@ -105,6 +124,9 @@ function policyValues(form: FormData) {
     identity_mode: read('identity_mode'), offense_field: read('offense_field'), identity_aql: read('identity_aql'),
     query_mode: read('query_mode'), explanation: read('explanation'), summary_template: read('summary_template') || null,
     minutes: Number(read('minutes')), timeout: Number(read('timeout')), max_rows: Number(read('max_rows')),
+    description_keywords: list('description_keywords'), exclude_keywords: list('exclude_keywords'),
+    keyword_mode: read('keyword_mode'), keyword_logic: read('keyword_logic'),
+    summary_aql: read('summary_aql'), summary_fields: list('summary_fields'),
     keywords: list('keywords'), fields: list('fields'), field_mapping, aggregation, aql: read('aql'),
     user_id_field: read('user_id_field'), user_name_field: read('user_name_field'),
     mail_template: read('mail_template') || null, excel_template: read('excel_template') || null,
@@ -116,6 +138,7 @@ export function Catalog({ title, path }: { title: string; path: string }) {
   const extraction = path === '/extraction'
   const endpoint = mode === '시스템' ? '/services' : '/policies'
   const [editing, edit] = useState<Service | Policy | 'new' | null>(null)
+  const [copy, setCopy] = useState<Policy>()
   const [service, setService] = useState('')
   const action = useAction()
   const services = useData<Service[]>('/services', action.revision)
@@ -125,6 +148,7 @@ export function Catalog({ title, path }: { title: string; path: string }) {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (extraction && !current) return
     const form = new FormData(event.currentTarget)
     void action.run(async () => {
       const body = {
@@ -132,6 +156,7 @@ export function Catalog({ title, path }: { title: string; path: string }) {
         ...(mode === '정책' ? policyValues(form) : { description: form.get('description') }),
       }
       await request(current ? endpoint + '/' + current.id : endpoint, current ? 'PUT' : 'POST', body)
+      setCopy(undefined)
       edit(null)
       return '저장했습니다.'
     })
@@ -141,6 +166,11 @@ export function Catalog({ title, path }: { title: string; path: string }) {
     const { id, ...data } = row
     return <div className="flex gap-2">
       <button className="btn" onClick={() => { action.clear(); edit(row) }}>수정</button>
+      {!extraction && 'rule_ids' in row && <button className="btn" onClick={() => {
+        action.clear()
+        setCopy({ ...row, id: 0, active: false, name: row.name + ' 복사본', rule_ids: [] })
+        edit('new')
+      }}>복제</button>}
       {!extraction && <>
         <button className="btn" onClick={() => action.run(async () => {
           const body = mode === '시스템' ? { name: row.name } : data
@@ -159,10 +189,25 @@ export function Catalog({ title, path }: { title: string; path: string }) {
 
   return <div className="module">
     <PageTitle title={title}>
+      {extraction && <button className="btn primary" onClick={() => {action.clear(); edit('new')}}>AQL 직접 실행 · Mock</button>}
       {!extraction && <button className="btn primary" onClick={() => { action.clear(); edit('new') }}>
         <Plus size={16}/>{mode} 추가</button>}
     </PageTitle>
     <Feedback error={services.error || policies.error || (!editing ? action.error : '')} notice={action.notice} />
+    {mode === '정책' && !extraction && <section className="panel mb-4">
+      <div className="panel-title"><h2>시스템별 탐지 정책</h2></div>
+      <div className="px-5 pb-4">
+        {services.data?.map(s => <details key={s.id}>
+          <summary>{s.name} · 정책 {s.policies}개 · 로그소스 {s.sources.length}개</summary>
+          <div className="flex flex-wrap gap-3 p-3">
+            <a className="btn" href={'/sources?service=' + s.id}>로그소스 관리</a>
+            {policies.data?.filter(p => p.service_id === s.id).map(p =>
+              <button key={p.id} className="text-link" onClick={() => {action.clear(); edit(p)}}>{p.name}{p.active ? '' : ' (비활성)'}</button>)}
+          </div>
+        </details>)}
+        <MappingTest/>
+      </div>
+    </section>}
     <section className="panel">
       {mode === '시스템' ?
         <Table columns={['ID', '시스템명', '연결 로그소스', '등록 정책', '매핑 룰', '등록 / 수정일', '상태', '관리']}>
@@ -183,22 +228,22 @@ export function Catalog({ title, path }: { title: string; path: string }) {
             {policies.data?.filter(p => !service || String(p.service_id) === service).map(p =>
               <tr key={p.id}><td>{names.get(p.service_id)}</td><td><strong>#{p.id} {p.name}</strong><div>{p.explanation}</div></td>
                 {extraction ? <><td>{p.user_id_field} / {p.user_name_field}</td><td>{p.fields.join(', ')}</td></>
-                  : <><td>{p.severity}</td><td>{p.keywords.join(', ') || '—'}</td></>}
+                  : <><td>{p.severity}</td><td>{p.description_keywords.join(', ') || p.keywords.join(', ') || '—'}</td></>}
                 <td><Status value={p.active ? '활성' : '비활성'} /></td><td>{controls(p)}</td>
               </tr>)}
           </Table>
         </>}
     </section>
-    {editing && <Dialog title={mode + (current ? ' 수정' : ' 추가')} close={() => { edit(null); action.clear() }}>
+    {editing && <Dialog title={extraction && !current ? 'AQL 직접 실행 · Mock' : mode + (current ? ' 수정' : ' 추가')} close={() => { edit(null); setCopy(undefined); action.clear() }}>
       <form onSubmit={save}>
         <div className="fields">
-          <label>{mode}명<input required maxLength={150} name="name" defaultValue={current?.name}/></label>
-          <label className="check"><input type="checkbox" name="active" defaultChecked={current?.active ?? true}/>활성화</label>
+          <label>{mode}명<input required maxLength={150} name="name" defaultValue={current?.name ?? copy?.name}/></label>
+          <label className="check"><input type="checkbox" name="active" defaultChecked={current?.active ?? copy?.active ?? true}/>활성화</label>
           {mode === '시스템' && <label className="span-all">시스템 설명<input name="description" defaultValue={current?.description}/></label>}
-          {mode === '정책' && <PolicyFields policy={current as Policy | undefined} services={services.data ?? []} />}
+          {mode === '정책' && <PolicyFields policy={(current ?? copy) as Policy | undefined} services={services.data ?? []} />}
         </div>
         <Feedback error={action.error} />
-        <Submit busy={action.busy} />
+        {extraction && !current ? <p>시스템과 조회 조건을 입력한 후 미리보기 또는 Mock 실행을 사용하세요. 정책은 저장되지 않습니다.</p> : <Submit busy={action.busy} />}
       </form>
     </Dialog>}
   </div>
@@ -212,7 +257,13 @@ interface Result {
   elapsed_ms: number
 }
 
-function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: string; setFields: (s: string) => void }) {
+function QueryTest({ policy, fields, setFields, summaryFields, setSummaryFields }: {
+  policy?: Policy; fields: string; setFields: (s: string) => void
+  summaryFields: string; setSummaryFields: (s: string) => void
+}) {
+  const [stage, setStage] = useState('logs')
+  const summary = stage === 'summary'
+  const apply = summary ? setSummaryFields : setFields
   const [result, show] = useState<Result>()
   const action = useAction()
   function test(form: HTMLFormElement, operation: string) {
@@ -222,7 +273,7 @@ function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: str
     void action.run(async () => {
       const result = await request<Result>('/aql/' + operation, 'POST', {
         policy: { ...policyValues(data), name: data.get('name') || '시연 정책', active: data.has('active') },
-        policy_id: policy?.id, stage: data.get('stage'), offense_id: Number(data.get('test_id')),
+        policy_id: policy?.id || undefined, stage: data.get('stage'), offense_id: Number(data.get('test_id')),
         user_id: data.get('test_user'), start: date('start'), end: date('end'),
       })
       if (result.error) throw Error(result.error)
@@ -230,9 +281,9 @@ function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: str
       return ''
     })
   }
-  const columns = Object.keys(result?.rows[0] ?? {})
-  const selected = fields.split(',').map(s => s.trim()).filter(Boolean)
-  return <details className="span-all query-test">
+  const columns = [...new Set(result?.rows.flatMap(row => Object.keys(row)))]
+  const selected = (summary ? summaryFields : fields).split(',').map(s => s.trim()).filter(Boolean)
+  return <details className="span-all query-test" open={!policy}>
     <summary>AQL 변수 안내 · 미리보기 및 Mock 테스트</summary>
     <p>{'{{offense_id}} 탐지 ID · {{user_id}} 대상자 · {{source_ip}} 출발지 IP · {{logsource_id}} 단일 소스 · {{logsource_ids}} 복수 소스 · {{start_time}} 시작 · {{end_time}} 종료'}</p>
     <div className="fields">
@@ -240,7 +291,8 @@ function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: str
       <label>테스트 User ID<input name="test_user" defaultValue="demo-a"/></label>
       <label>조회 시작 (현지 시간)<input name="start" type="datetime-local"/></label>
       <label>조회 종료 (현지 시간)<input name="end" type="datetime-local"/></label>
-      <label>테스트 대상<select name="stage"><option value="logs">원본 로그</option><option value="identity">대상자 추출 AQL</option></select></label>
+      <label>테스트 대상<select name="stage" value={stage} onChange={e => {setStage(e.target.value); show(undefined)}} disabled={action.busy}>
+        <option value="logs">Raw · 원본 로그</option><option value="summary">Summary · 사용자별 건수</option><option value="identity">대상자 추출 AQL</option></select></label>
       <small>시간을 비우면 탐지 시각과 정책 기간을 사용합니다. 치환 결과는 UTC입니다.</small>
     </div>
     <div className="flex gap-2">
@@ -254,11 +306,34 @@ function QueryTest({ policy, fields, setFields }: { policy?: Policy; fields: str
       <div className="flex flex-wrap gap-3">
         {columns.map(key => <label key={key} className="check">
           <input type="checkbox" checked={selected.includes(key)} onChange={e =>
-            setFields((e.target.checked ? [...selected, key] : selected.filter(k => k !== key)).join(', '))}/>{key}
+            apply((e.target.checked ? [...selected, key] : selected.filter(k => k !== key)).join(', '))}/>{key}
         </label>)}
       </div>
       {columns.length > 0 && <Table columns={columns}>{result.rows.map((r, i) =>
-        <tr key={i}>{columns.map(c => <td key={c}>{r[c]}</td>)}</tr>)}</Table>}
+        <tr key={i}>{columns.map(c => <td key={c}>{typeof r[c] === 'object' ? JSON.stringify(r[c]) : r[c]}</td>)}</tr>)}</Table>}
     </>}
+  </details>
+}
+
+function MappingTest() {
+  const action = useAction()
+  return <details>
+    <summary>Description 매핑 테스트</summary>
+    <form className="toolbar" onSubmit={e => {
+      e.preventDefault()
+      const data = new FormData(e.currentTarget)
+      void action.run(async () => {
+        const ids = String(data.get('ids')).split(',').map(Number)
+        if (ids.some(n => !Number.isSafeInteger(n) || n <= 0)) throw Error('로그소스 ID를 확인하세요.')
+        const result = await request<{status: string; service: string; policy: string; reason: string}>(
+          '/offenses/mapping-test', 'POST', {source_ids: ids, description: data.get('description')})
+        return [result.status, result.service, result.policy, result.reason].filter(Boolean).join(' · ')
+      })
+    }}>
+      <label>Log Source ID<input name="ids" placeholder="1, 2" required/></label>
+      <label>Description<input name="description" required maxLength={4096}/></label>
+      <button className="btn" disabled={action.busy}>매핑 테스트</button>
+    </form>
+    <Feedback error={action.error} notice={action.notice}/>
   </details>
 }

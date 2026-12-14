@@ -2,7 +2,7 @@
 
 ## 현재 구현 범위
 
-현재 STEP 6 개발 상태는 다음과 같다.
+인수 당시 구현 상태를 기록한다. 추가 JDBC 연동은 개발 후반부에 진행한다.
 
 - JDBC 작업은 Python Backend 안에 JVM을 임베드하지 않고 별도 Java Worker 프로세스로 실행한다.
 - 개발 실행은 JDK로 Worker를 컴파일하며, 배포 실행은 사전 컴파일한 Worker 클래스와 동봉 Java Runtime 경로를 사용할 수 있다.

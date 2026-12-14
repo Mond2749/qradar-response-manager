@@ -1,4 +1,10 @@
-# QRadar Response Manager 0.1.0 · 폐쇄망 사용 안내
+# QRadar Response Manager · 폐쇄망 사용 안내
+
+## 네트워크 및 메일 설계 확정
+
+사내 검증판은 내부망 전용이며, 메일은 대상자별 미리보기만 지원한다. 실제 SMTP 및 인사 DB를 연결하지 않는다. 가상 데이터를 사용하고 개인 전용 로컬 환경에서만 실행한다.
+
+**STEP 6 검증판**은 Windows Portable 전용이다. 개발 PC에서는 기존 오프라인 준비 자료와 깨끗한 QRM_PACKAGE_RUNTIME, 최신 frontend/dist를 준비한 뒤 `python deploy/release.py --step6-portable`로 build/vdi/step6-portable에 생성한다. 아래 과거 세 패키지 검증 결과는 0.1.0 기록이다. 검증판은 별도 경로에 풀고 `start.bat -Mock`으로 시작한다. 실제 사내 연동과 메일 발송은 시험하지 않는다.
 
 **첫 선택은 Windows Portable이다.** Windows x64와 승인된 브라우저가 필요하다. 별도 Python, Node.js, PostgreSQL 설치나 Docker, 가상화가 필요 없다. 설치 프로그램 및 Docker 엔진은 동봉하지 않는다. 관리자 권한 없이 실행하는 구성이다. 사내 반입 허가, 서명 정책, 실행 경로 허용 여부와 사용자의 저장 권한을 먼저 확인한다. 실행 정책을 변경하거나 차단을 해제하는 절차는 제공하지 않는다.
 
@@ -34,7 +40,7 @@ Windows DB 초기 암호는 무작위 생성한다. initdb 실행 동안 사용�
 
 ## QRadar 수동 시험
 
-- [연동 절차](../docs/QRADAR_INTEGRATION.md)와 [인수인계](../docs/HANDOVER.md)를 읽는다. 개발 문서의 5173 링크는 Windows에서 설정한 웹 포트로 바꾼다. 기본 연결은 Mock, SSL 검증 켜짐, 자동 수집 꺼짐이다. 실제 Offense 처리 연결은 STEP 3-2 예정이며 실제 메일 발송은 없다.
+- [연동 절차](../docs/QRADAR_INTEGRATION.md)와 [인수인계](../docs/HANDOVER.md)를 읽는다. 개발 문서의 5173 링크는 Windows에서 설정한 웹 포트로 바꾼다. 기본 연결은 Mock, SSL 검증 켜짐, 자동 수집 꺼짐이다. Offense 수집은 미리보기와 별도 승인을 거치며 실제 메일 발송은 없다.
 - API 연동 설정 → VDI 사전 점검 → 로컬 환경 점검은 QRadar 접속 없이 실행한다. Docker에서는 백엔드 컨테이너의 결과다. Windows 호스트는 별도로 확인한다.
 - 승인된 콘솔 호스트를 수동 입력하고 **TCP 및 인증서 점검**을 누르거나 `preflight.bat -QRadar console.example.invalid`의 예시를 교체하여 실행한다. 이때만 토큰 없이 TCP 443과 TLS 인증서 체인을 확인한다. 네트워크 점검은 SSL 검증을 항상 수행한다. API 요청은 설정한 HTTPS 원점에 직접 연결한다. 환경 프록시 값을 전송하지 않는다. 프록시 필수망이면 관리자에게 연결 방식 검토를 요청한다.
 - 사설 CA는 설정 화면에서 공개 PEM만 입력해 적용하거나 Windows 데이터 경로의 config/ca.pem에 두고 재시작한다. 개인 키는 넣지 않는다. API 인증과 버전 조회는 별도의 수동 시험이다. 시험 후 임시 토큰 및 CA를 지우고 Mock으로 복귀한다. 일반 계정에서 보안 정책을 우회하지 않는다.

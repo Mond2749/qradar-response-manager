@@ -2,9 +2,9 @@
 
 ## 현재 구현 경계
 
-1. `qradar/mock.py`가 가상 원천 응답을 만들고 `classification.normalize`가 내부 필드로 변환한다. 수집과 소명 경로는 항상 Mock을 사용한다. [수동 연동 시험](QRADAR_INTEGRATION.md)은 별도의 요청별 클라이언트를 만들며 `qradar/inspect.py`에서 실제 응답을 정규화하고 값을 마스킹한다.
-2. `classification.classify`가 각 룰의 예외 여부를 먼저 확인한다. 미등록 룰, 비활성 설정, 매핑 충돌을 구분하고 남은 룰과 로그소스를 정책 단위로 묶는다. 모든 업무 룰의 분류 근거가 명확해야 자동 조회한다.
-3. `aql.render`는 허용 문법, 변수 위치, 자료형과 조회 범위를 검사한다. `execute`는 Ariel 검색 요청과 상태 확인, 페이지 조회, 건수·타임아웃 제어, 이력 기록을 담당한다. Mock 지원 문법은 [STEP 3](STEP3.md)에 한정한다.
+1. `qradar/mock.py`가 가상 원천 응답을 만들고 `classification.normalize`가 내부 필드로 변환한다. 수동 수집은 설정된 Mock 또는 Real 클라이언트만 사용한다. 개발 검증은 Mock과 합성 HTTP에 한정한다. [수동 연동 시험](QRADAR_INTEGRATION.md)은 별도의 요청별 클라이언트를 만들며 `qradar/inspect.py`에서 실제 응답을 정규화하고 값을 마스킹한다.
+2. `classification.classify`가 각 룰의 예외 여부를 먼저 확인한다. 로그소스별 단일 시스템을 확인하고 등록한 Description 조건에 따라 하위 정책을 판정한다. 조건이 없는 기존 시스템은 룰 매핑을 유지한다. 모든 업무 룰의 분류 근거가 명확해야 자동 조회한다.
+3. `aql.render`는 허용 문법, 변수 위치, 자료형과 조회 범위를 검사한다. `execute`는 Ariel 검색 요청과 상태 확인, 페이지 조회, 건수·타임아웃 제어, 이력 기록을 담당한다. Mock 편집기는 [STEP 3](STEP3.md) 문법과 [STEP 6](QRADAR_INTEGRATION.md)의 제한된 집계 시연을 지원한다.
 4. `collection.extract`가 식별값과 실제 행의 소속을 대조한다. 전체 정책 조회를 검증한 뒤에만 `persist`에서 대상자별 로그와 명단 매핑을 한 트랜잭션에 저장한다. 제외 변경 시 기존 자료를 보존하고 소명 조회를 차단한다.
 5. PostgreSQL의 마이그레이션과 기본 데이터 적용은 Compose 백엔드 시작 시 진행한다. 아래 구성도의 문서 생성, 승인과 발송은 후속 단계다.
 

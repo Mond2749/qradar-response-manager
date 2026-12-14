@@ -2,14 +2,16 @@ import asyncio
 from datetime import date, datetime, time, timedelta, timezone
 
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import String, cast, func, or_, select
 
+from ...catalog import Name
+from ...classification import by_description, classify
 from ...collection import collect, identify
 from ...database import DB, require
 from ...qradar.mock import MockQRadarClient, SCENARIOS
 from ...models import (
-    PROGRESS_STATES, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution, ProgressHistory,
+    PROGRESS_STATES, Service, Policy, LogSource, LogRow, Offense, Rule, Subject, Decision, Execution, ProgressHistory,
 )
 
 router = APIRouter(tags=["탐지 및 소명 대상자"])
@@ -48,12 +50,16 @@ def simulate(data: Scenario, db: DB, request: Request):
 def collect_mock(request: Request, db: DB, extended: bool = False):
     if request.app.state.empty_profile:
         raise HTTPException(409, "Mock 수집은 별도의 시연 DB에서 실행하세요.")
+    if db.scalar(select(Offense.id).where(Offense.id.in_(SCENARIOS), Offense.origin != "mock")):
+        raise HTTPException(409, "다른 QRadar 환경의 Offense가 있습니다. 시연 DB를 분리하세요.")
     return asyncio.run(collect(db, request.app.state.qradar, extended))
 
 
 @router.post("/offenses/{key}/run")
 def run_policy(key: int, request: Request, db: DB):
     row = require(db, Offense, key)
+    if row.origin != "mock" or request.app.state.connection.mode != "mock":
+        raise HTTPException(409, "QRadar 수동 수집에서 다시 미리보기 후 승인하세요.")
     if row.status == "제외":
         raise HTTPException(409, "제외 대상입니다.")
     client = request.app.state.qradar
@@ -63,20 +69,75 @@ def run_policy(key: int, request: Request, db: DB):
     return asyncio.run(collect(db, client, key=key))
 
 
+class MappingTest(BaseModel):
+    source_ids: list[int] = Field(min_length=1, max_length=100)
+    description: str = Field(max_length=4096)
+
+
+@router.post("/offenses/mapping-test")
+def mapping_test(data: MappingTest, db: DB):
+    result = by_description(db, {**data.model_dump(), "rules": []}, [], test=True)
+    service = db.get(Service, result.service_id) if result.service_id else None
+    return {"status": result.state, "reason": result.reason, "service": service.name if service else None,
+            "policy": result.plans[0]["name"] if result.plans else None}
+
+
+class Assignment(BaseModel):
+    policy_id: int | None = Field(gt=0)
+    reason: Name
+    confirmed: bool = Field(strict=True)
+
+
+@router.post("/offenses/{key}/classification")
+def assign_policy(key: int, data: Assignment, db: DB):
+    row = require(db, Offense, key)
+    if not data.confirmed or not row.event or row.status == "제외":
+        raise HTTPException(409, "분류 가능한 탐지 건과 관리자 확인이 필요합니다.")
+    before = f"{row.service_id or '-'}/{row.policy_id or '-'}"
+    if data.policy_id:
+        policy = require(db, Policy, data.policy_id)
+        system = require(db, Service, policy.service_id)
+        if not policy.active or not system.active:
+            raise HTTPException(409, "활성 시스템과 정책을 선택하세요.")
+        plans = [{"id": policy.id, "name": policy.name, "service_id": system.id, "service": system.name}]
+        service_id = system.id
+    else:
+        result = classify(db, row.event)
+        plans = result.plans
+        service_id = plans[0]["service_id"] if len(plans) == 1 else result.service_id
+    row.manual_policy_id = data.policy_id
+    row.policy_id = plans[0]["id"] if len(plans) == 1 else None
+    row.service_id = service_id
+    # Keep original subject snapshots and logs. Require a new validation before exposing them.
+    row.snapshot = {**row.snapshot, "classification": plans}
+    row.status = "재검토"
+    mode = "수동 분류" if data.policy_id else "자동 재분류"
+    row.reason = f"로컬 담당자 · {mode} {before} → {service_id or '-'}/{row.policy_id or '-'} · {data.reason}"
+    db.add(Decision(offense_id=key, status=row.status, reason=row.reason))
+    return {"id": key, "status": row.status, "policy_id": row.policy_id}
+
+
+def display_plans(offense):
+    return offense.snapshot.get("classification", offense.snapshot.get("plans", [offense.snapshot]))
+
+
 def combine(values):
     return " · ".join(dict.fromkeys(value for value in values if value))
 
 
 def summary(db, offense, people):
     event = offense.event
-    plans = offense.snapshot.get("plans", [offense.snapshot])
+    plans = display_plans(offense)
     rules = event.get("rules", [])
     fallback = db.get(Rule, offense.rule_id) if not rules and offense.rule_id else None
+    service = db.get(Service, offense.service_id) if offense.service_id else None
     return {
-        "id": offense.id, "detected_at": offense.detected_at,
+        "description": offense.description, "offense_type": offense.offense_type, "qradar_status": offense.qradar_status,
+        "id": offense.id, "detected_at": (offense.detected_at if offense.detected_at.tzinfo
+                                            else offense.detected_at.replace(tzinfo=timezone.utc)),
         "rule": combine(r["name"] for r in rules) or (fallback.name if fallback else ""),
         "rule_ids": [r["id"] for r in rules], "source_ids": event.get("source_ids", []),
-        "service_id": offense.service_id, "service": combine(p.get("service") for p in plans),
+        "service_id": offense.service_id, "service": combine(p.get("service") for p in plans) or (service.name if service else ""),
         "policy_id": offense.policy_id, "policy": combine(p.get("name") for p in plans),
         "action": combine(a for p in plans for a in p.get("actions", [])),
         "explanation": combine(p.get("explanation") for p in plans),
@@ -87,16 +148,25 @@ def summary(db, offense, people):
 
 
 @router.get("/offenses")
-def offenses(db: DB, start: date | None = None, end: date | None = None,
+def offenses(db: DB, description: str = "", offense_type: str = "",
+             offense_source: str = "", qradar_status: str = "", page: int | None = None, size: int = 25, start: date | None = None, end: date | None = None,
              service_id: int | None = None, policy_id: int | None = None, status: str | None = None,
              offense_id: int | None = None, source_id: int | None = None, user_id: str | None = None):
-    query = select(Offense).order_by(Offense.detected_at.desc())
+    if (page is not None and page < 1) or not 1 <= size <= 100:
+        raise HTTPException(422, "페이지와 조회 건수를 확인하세요.")
+    query = select(Offense).order_by(Offense.detected_at.desc(), Offense.id)
+    for column, value in [(Offense.description, description), (Offense.offense_source, offense_source)]:
+        if value.strip():
+            query = query.where(column.icontains(value.strip(), autoescape=True))
+    for column, value in [(Offense.offense_type, offense_type), (Offense.qradar_status, qradar_status)]:
+        if value.strip():
+            query = query.where(func.lower(column) == value.strip().lower())
     if start and end and start > end:
         raise HTTPException(422, "시작일이 종료일보다 늦습니다.")
     if start:
-        query = query.where(Offense.detected_at >= datetime.combine(start, time.min, KST))
+        query = query.where(Offense.detected_at >= datetime.combine(start, time.min, KST).astimezone(timezone.utc))
     if end:
-        query = query.where(Offense.detected_at <= datetime.combine(end, time.max, KST))
+        query = query.where(Offense.detected_at <= datetime.combine(end, time.max, KST).astimezone(timezone.utc))
     if offense_id:
         query = query.where(Offense.id == offense_id)
     if status:
@@ -108,8 +178,8 @@ def offenses(db: DB, start: date | None = None, end: date | None = None,
         people.setdefault(subject["offense_id"], []).append(subject)
     results = []
     for row in db.scalars(query):
-        plans = row.snapshot.get("plans", [row.snapshot])
-        if service_id and not any(p.get("service_id") == service_id for p in plans):
+        plans = display_plans(row)
+        if service_id and row.service_id != service_id and not any(p.get("service_id") == service_id for p in plans):
             continue
         if policy_id and not any(p.get("id") == policy_id for p in plans):
             continue
@@ -119,6 +189,8 @@ def offenses(db: DB, start: date | None = None, end: date | None = None,
         if user_id and not any(user_id.casefold() in uid.casefold() for uid in item["user_ids"]):
             continue
         results.append(item)
+    if page is not None:
+        return {"total": len(results), "rows": results[(page - 1) * size:page * size]}
     return results
 
 
@@ -237,12 +309,15 @@ def progress_dates(db, subject):
 
 
 @router.get("/offenses/{key}")
-def offense_detail(key: int, db: DB):
+def offense_detail(key: int, db: DB, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     offense = require(db, Offense, key)
     subjects = subject_rows(db, key)
     plans = offense.snapshot.get("plans", [offense.snapshot])
     logs = db.scalars(select(LogRow).filter_by(offense_id=key).order_by(LogRow.sequence)) if subjects else []
     return {
+        "raw_json": offense.raw_json, "manual_policy_id": offense.manual_policy_id,
+        "origin": "mock" if offense.origin == "mock" else "real" if offense.origin else None,
         **summary(db, offense, subjects), "subjects": subjects, "logs": [row.payload for row in logs],
         "fields": list(dict.fromkeys(f for p in plans for f in p.get("fields", []))),
         "history": db.scalars(select(Decision).filter_by(offense_id=key).order_by(Decision.id.desc())).all(),

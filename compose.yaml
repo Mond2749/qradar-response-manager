@@ -19,6 +19,7 @@ services:
     build: ./backend
     environment:
       QRM_LOOPBACK_COMPOSE: "1"
+      QRM_DATA: /tmp/qrm-data
       QRADAR_CONSOLE_URL: ${QRADAR_CONSOLE_URL:-}
       QRADAR_VERSION: ${QRADAR_VERSION:-}
       QRADAR_SEC_TOKEN: ${QRADAR_SEC_TOKEN:-}

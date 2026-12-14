@@ -1,3 +1,9 @@
+# QRadar Response Manager · STEP 6 사내 검증판
+
+2026-12-14 Windows Portable은 합성 자료 검증용이다. STEP 4·5 및 인수한 Ariel 승인 흐름, Offense 전체 원본 저장, 시스템별 Description 분류·재분류와 제한된 Mock Raw/Summary AQL을 포함한다. DB는 d630fb5182aa까지 적용한다. 관리자는 로컬 담당자로 표시되며 로그인과 역할 검증이 없다. 메일은 미리보기만 가능하다. 기존 데이터 디렉터리를 재사용하지 않는다.
+
+아래 0.1.0 기록은 이전 배포판에만 적용한다.
+
 # QRadar Response Manager v0.1.0
 
 2026-12-13 기준 Mock 중심의 로컬 개발·폐쇄망 검증판이다. 실제 업무 데이터와 운영 인증정보는 포함하지 않는다.

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 
 from .catalog import policy_data, rule_data
-from .models import Decision, ExceptionCondition, Extraction, LogSource, Offense, Policy
+from .models import Decision, ExceptionCondition, Extraction, LogSource, Offense, Policy, Service
 
 
 @dataclass
@@ -13,10 +13,11 @@ class Classification:
     reason: str = ""
     plans: list = field(default_factory=list)
     allowed: list = field(default_factory=list)
+    service_id: int | None = None
 
 
 def offense_timestamp(value):
-    if isinstance(value, (int, float)):
+    if type(value) in (int, float):
         return datetime.fromtimestamp(value / 1000, timezone.utc).isoformat()
     if isinstance(value, str):
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -30,18 +31,26 @@ def identifiers(items):
     if not isinstance(items, list):
         return []
     values = [item.get("id") if isinstance(item, dict) else item for item in items]
-    return list(dict.fromkeys(value for value in values if type(value) is int and value > 0))
+    values = [int(v) if isinstance(v, str) and v.isdecimal() and len(v) <= 10 else v for v in values]
+    return list(dict.fromkeys(value for value in values if type(value) is int and 0 < value <= 2147483647))
 
 
 def normalize(raw, rule_names=None, *, allow_mock_default=True):
     offense_id = raw.get("id")
-    description = raw.get("description", "")
-    if type(offense_id) is not int or offense_id <= 0 or not isinstance(description, str):
+    description = raw.get("description") or ""
+    if type(offense_id) is not int or not 0 < offense_id <= 2147483647 or not isinstance(description, str):
         raise ValueError("Offense ID 또는 설명 형식을 확인하세요.")
     rule_names = rule_names or {}
-    source_ids = identifiers(raw.get("log_sources"))
+    sources = raw.get("log_sources")
+    if sources is None:
+        sources = raw.get("logsource_ids") or raw.get("log_source_ids")
+    source_ids = identifiers(sources)
+    incomplete = not source_ids or any(not identifiers([item]) for item in sources)
     rules = []
-    for item in raw.get("rules") or []:
+    raw_rules = raw.get("rules") or []
+    if not isinstance(raw_rules, list):
+        raise ValueError("룰 목록 형식을 확인하세요.")
+    for item in raw_rules:
         rule_id = item.get("id") if isinstance(item, dict) else item
         if type(rule_id) is not int or rule_id <= 0:
             continue
@@ -64,7 +73,7 @@ def normalize(raw, rule_names=None, *, allow_mock_default=True):
         "last_updated_time": raw.get("last_updated_time"),
         "offense_source": raw.get("offense_source"), "offense_type": raw.get("offense_type"),
         "source_ip": raw.get("source_ip"), "rules": rules,
-        "source_ids": sorted(source_ids),
+        "source_ids": sorted(source_ids), "incomplete_sources": incomplete,
     }
 
 
@@ -85,7 +94,63 @@ def excluded_by(rule, event, conditions):
     return None
 
 
-def classify(db, event):
+def matches(policy, description):
+    text = description.strip().casefold()
+    if not policy.active or not policy.description_keywords or not text:
+        return False
+    if any(word.casefold() in text for word in policy.exclude_keywords):
+        return False
+    compare = all if policy.keyword_logic == "AND" else any
+    return compare(text == word.casefold() if policy.keyword_mode == "exact" else word.casefold() in text
+                   for word in policy.description_keywords)
+
+
+def by_description(db, event, allowed, summary="", manual=None, *, test=False):
+    ids = event["source_ids"]
+    # An explicitly excluded rule with a known source must not expand the query scope.
+    if allowed and len(allowed) < len(event["rules"]):
+        removed = {r["source_id"] for r in event["rules"] if r not in allowed}
+        retained = {r["source_id"] for r in allowed}
+        if None not in retained and None not in removed:
+            ids = [sid for sid in ids if sid not in removed - retained]
+    if not ids or event.get("incomplete_sources"):
+        return Classification("검토 필요", "로그소스 정보 누락 · 관리자 확인", allowed=allowed)
+    sources = [db.get(LogSource, sid) for sid in ids]
+    systems = {s.service_id for s in sources if s and s.service_id}
+    if len(systems) > 1:
+        return Classification("검토 필요", "시스템 매핑 충돌", allowed=allowed)
+    if any(not s or not s.service_id or not s.active for s in sources):
+        return Classification("미분류", "미등록·미매핑 또는 비활성 로그소스", allowed=allowed)
+    system = db.get(Service, systems.pop())
+    if not system.active:
+        return Classification("비활성", "비활성 시스템", allowed=allowed, service_id=system.id)
+    policies = [p for p in db.scalars(select(Policy).filter_by(service_id=system.id))
+                if p.description_keywords]
+    if manual:
+        policy = db.get(Policy, manual)
+        if not policy or not policy.active or policy.service_id != system.id:
+            return Classification("재검토", "수동 분류와 현재 시스템 또는 정책 불일치", service_id=system.id)
+    else:
+        if not policies and not test:
+            return None  # 기존 룰 전용 시스템
+        candidates = [p for p in policies if matches(p, event["description"])]
+        if not candidates:
+            return Classification("미분류", "정책 미분류 · Description 불일치", allowed=allowed, service_id=system.id)
+        if len(candidates) > 1:
+            return Classification("검토 필요", "정책 매핑 충돌 · " + ", ".join(p.name for p in candidates),
+                                  allowed=allowed, service_id=system.id)
+        policy, = candidates
+    config = policy_data(policy, db.get(Extraction, policy.id))
+    pairs = [[r["id"], sid] for r in allowed for sid in ids if r["source_id"] in (None, sid)]
+    plan = {**config, "service": system.name, "actions": list(dict.fromkeys(s.action for s in sources)),
+            "sources": ids, "rules": [r["id"] for r in allowed], "pairs": pairs}
+    if (config["source_ids"] and not set(ids) <= set(config["source_ids"])) or any(
+            r["source_id"] is not None and r["source_id"] not in ids for r in allowed):
+        return Classification("검토 필요", "정책 조회 범위와 로그소스 충돌", allowed=allowed, service_id=system.id)
+    return Classification("분류 완료", summary, [plan], allowed, system.id)
+
+
+def classify(db, event, manual=None):
     conditions = db.scalars(select(ExceptionCondition).filter_by(active=True).order_by(
         ExceptionCondition.rule_id.is_(None), ExceptionCondition.id)).all()
     allowed, removed = [], []
@@ -96,8 +161,13 @@ def classify(db, event):
         else:
             allowed.append(rule)
     summary = " / ".join(removed)
+    if removed and not allowed:
+        return Classification("제외", summary)
+    mapped = by_description(db, event, allowed, summary, manual)
+    if mapped:
+        return mapped
     if not allowed:
-        return Classification("제외" if removed else "미분류", summary or "룰 정보 없음")
+        return Classification("미분류", "룰 정보 없음")
     rules = {r["id"]: r for r in rule_data(db)}
     plans = {}
     issues = []
@@ -148,7 +218,7 @@ def refresh_exclusions(db):
     for offense in db.scalars(select(Offense)):
         if not offense.event:
             continue
-        result = classify(db, offense.event)
+        result = classify(db, offense.event, offense.manual_policy_id)
         if result.state == "제외":
             decision(db, offense, result.state, result.reason)
         elif offense.status == "제외" or (offense.status == "수집 완료" and result.reason != offense.reason):

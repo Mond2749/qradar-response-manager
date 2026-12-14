@@ -96,8 +96,9 @@ def credentials():
     if not KEY.exists():
         if CLUSTER.exists():
             raise RuntimeError("DB가 존재하나 계정 키가 없습니다. 복구 전 재초기화하지 않습니다.")
+        encrypted = protect(json.dumps([secrets.token_urlsafe(36), secrets.token_urlsafe(36)]).encode())
         with KEY.open("xb") as out:
-            out.write(protect(json.dumps([secrets.token_urlsafe(36), secrets.token_urlsafe(36)]).encode()))
+            out.write(encrypted)
     return json.loads(protect(KEY.read_bytes(), True))
 
 

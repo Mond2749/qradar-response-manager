@@ -1,9 +1,11 @@
+from hashlib import sha256
+
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
 from .aql import QueryError, checked_id, execute
-from .classification import classify, decision, normalize
+from .classification import classify, decision, normalize, offense_timestamp
 from .models import LogRow, Offense, Subject, Rule
 from .roster import Directory
 
@@ -75,6 +77,31 @@ def persist(db, offense, batches):
                           user_name=name, subject_id=subjects[uid]))
 
 
+def origin(options):
+    if not options or options.mode == "mock":
+        return "mock"
+    return sha256(options.base_url.encode()).hexdigest()
+
+
+def store_response(offense, raw, event, connection):
+    if offense.origin and offense.origin != origin(connection):
+        raise QueryError("같은 Offense ID가 다른 환경에 있습니다. DB를 분리하세요.")
+    offense.origin = origin(connection)
+    offense.raw_json = raw
+    offense.description = event["description"]
+    offense.logsource_ids = event["source_ids"]
+    for name in ("offense_type", "offense_source", "status"):
+        value = raw.get(name)
+        setattr(offense, "qradar_status" if name == "status" else name,
+                str(value) if type(value) in (int, str) else None)
+    for name in ("first_persisted_time", "last_updated_time", "last_persisted_time", "close_time"):
+        try:
+            value = datetime.fromisoformat(offense_timestamp(raw.get(name)))
+        except (ValueError, TypeError, OSError, OverflowError):
+            value = None
+        setattr(offense, name, value)
+
+
 async def collect(db, client, extended=False, key=None, selected_events=None):
     if selected_events is None:
         result = await client.list_events()
@@ -97,7 +124,7 @@ async def collect(db, client, extended=False, key=None, selected_events=None):
         if offense:
             timestamp = offense.detected_at
             event["start_time"] = (timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc)).isoformat()
-        result = classify(db, event)
+        result = classify(db, event, offense.manual_policy_id if offense else None)
         if not offense:
             offense = Offense(id=event["id"], detected_at=datetime.fromisoformat(event["start_time"]),
                               rule_id=raw["rule_id"] if raw.get("rule_id") and db.get(Rule, raw["rule_id"]) else None,
@@ -108,8 +135,12 @@ async def collect(db, client, extended=False, key=None, selected_events=None):
         else:
             offense.event = event
             updated += 1
+        store_response(offense, raw, event, connection)
         prior = db.scalars(select(Subject).filter_by(offense_id=offense.id)).all()
         if result.state != "분류 완료":
+            if not prior and not offense.manual_policy_id:
+                offense.service_id, offense.policy_id = result.service_id, None
+                offense.snapshot = {}
             decision(db, offense, result.state, result.reason)
             continue
         if prior:
@@ -135,6 +166,8 @@ async def collect(db, client, extended=False, key=None, selected_events=None):
                 directory = Directory(db)
                 for subject in prior:
                     directory.apply(subject)
+            if "classification" in offense.snapshot:
+                offense.snapshot = {k: v for k, v in offense.snapshot.items() if k != "classification"}
             if not offense.snapshot.get("plans"):
                 offense.snapshot = {**offense.snapshot, "plans": result.plans}
             decision(db, offense, "수집 완료", result.reason)
@@ -149,6 +182,9 @@ async def collect(db, client, extended=False, key=None, selected_events=None):
         offense.service_id = next(iter(systems)) if len(systems) == 1 else None
         offense.policy_id = result.plans[0]["id"] if len(result.plans) == 1 else None
         offense.snapshot = {"plans": result.plans}
+        if not result.allowed or not all(plan["aql"].strip() for plan in result.plans):
+            decision(db, offense, "분류 완료", "룰 또는 원본 AQL 미설정 · 로그 조회 보류")
+            continue
         batches = []
         try:
             for plan in result.plans:

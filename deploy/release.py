@@ -14,9 +14,10 @@ from pathlib import Path
 from prepare import BASE, BUILD, DOWNLOAD, ROOT, ORIGINS, digest
 
 HERE = ROOT/"deploy"
-OUT = BUILD/"release"
+STEP6 = sys.argv[1:] == ["--step6-portable"]
+OUT = BUILD/("step6-portable" if STEP6 else "release")
 PACKAGE_RUNTIME = Path(os.environ.get("QRM_PACKAGE_RUNTIME", BASE))
-VERSION = "0.1.0"
+VERSION = "0.2.0-step6" if STEP6 else "0.1.0"
 PRODUCT = f"qradar-response-manager-v{VERSION}"
 OUT.mkdir(exist_ok=True)
 FRONT = BUILD/"frontbuild"
@@ -120,7 +121,15 @@ def package(kind):
                 if name.startswith("pgsql/") and ("/pgxs/" in name or re.search("plpython|plperl|pltcl",name,re.I)):
                     continue
                 files[name]=p
-        files.update(tree(BUILD/"images/backend","backend/"))
+        if STEP6:
+            # The cached image context may predate the current migrations.
+            files["backend/alembic.ini"] = ROOT/"backend/alembic.ini"
+            for folder in ("app", "migrations"):
+                for name, path in tree(ROOT/"backend"/folder, f"backend/{folder}/"):
+                    if path.suffix in (".py", ".mako"):
+                        files[name] = path
+        else:
+            files.update(tree(BUILD/"images/backend","backend/"))
         files["backend/requirements.txt"]=ROOT/"backend/requirements.txt"
         files.update(tree(ROOT/"frontend/dist","www/"))
         files["requirements.lock"] = BUILD/"requirements.lock"
@@ -152,7 +161,7 @@ def package(kind):
                 checksum=digest(source)
             else:
                 buf=source.read_bytes()
-                if name in ("HANDOVER.md","QRADAR_INTEGRATION.md","README_OFFLINE.md"):
+                if name in ("HANDOVER.md","QRADAR_INTEGRATION.md","README_OFFLINE.md","API_REFERENCE.md"):
                     body=buf.decode("utf8").replace("../deploy/README_OFFLINE.md","README_OFFLINE.md")
                     body=body.replace("../README.md","README_OFFLINE.md").replace("../.env.example",".env.example")
                     body=body.replace("../.gitignore","README_OFFLINE.md").replace("STEP3.md#progress","README_OFFLINE.md")
@@ -182,12 +191,15 @@ def checksums():
         f"{PRODUCT}-docker-offline.zip",
         f"{PRODUCT}-offline-dev.zip",
     )
+    if STEP6:
+        names = names[:3]
     lines = [digest(OUT/name)+"  "+name for name in names]
     (OUT/"SHA256SUMS.txt").write_text("\n".join(lines)+"\n",encoding="ascii")
 
 
 if __name__=="__main__":
     inventory()
-    for kind in sys.argv[1:] or ["windows-portable","docker-offline","offline-dev"]:
+    kinds = ["windows-portable"] if STEP6 else sys.argv[1:]
+    for kind in kinds or ["windows-portable","docker-offline","offline-dev"]:
         package(kind)
     checksums()

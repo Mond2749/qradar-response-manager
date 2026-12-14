@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
@@ -13,7 +15,7 @@ from sqlalchemy.orm import Session
 from ... import diagnostics as log
 from ...aql import QueryError
 from ...classification import classify, normalize
-from ...collection import collect
+from ...collection import collect, origin
 from ...database import DB, require
 from ...models import (
     CollectionPreview, CollectionRun, CollectionRunItem, LogRetentionPolicy, Offense, Rule,
@@ -32,6 +34,13 @@ class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     start: datetime
     end: datetime
+    description: str = Field("", max_length=500)
+    offense_type: str = Field("", max_length=150)
+    offense_source: str = Field("", max_length=500)
+    qradar_status: str = Field("", max_length=100)
+    source_id: int | None = Field(None, gt=0, le=2147483647)
+    offset: int = Field(0, ge=0, le=2147483647)
+    limit: int = Field(10, ge=1, le=100)
     offense_id: int | None = Field(None, gt=0, le=2147483647)
 
     @model_validator(mode="after")
@@ -135,6 +144,30 @@ def preview_failure(options, client, detail, status_code):
     )
 
 
+def matches_filters(raw, event, data):
+    return (data.description.strip().casefold() in event["description"].casefold()
+            and data.offense_source.strip().casefold() in str(event.get("offense_source") or "").casefold()
+            and (not data.offense_type or data.offense_type.strip().casefold() == str(event["offense_type"]).casefold())
+            and (not data.qradar_status or data.qradar_status.strip().casefold() == str(raw.get("status")).casefold())
+            and (not data.source_id or data.source_id in event["source_ids"]))
+
+
+def preview_record(db, event, raw, options, *, result=None):
+    stored = db.get(Offense, event["id"])
+    manual = stored.manual_policy_id if stored else None
+    result = result or classify(db, event, manual)
+    scope = [event, raw.get("status"), result.plans, manual, options.model_dump()]
+    digest = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+    return {
+        "id": event["id"], "detected_at": event["start_time"],
+        "rule_ids": [rule["id"] for rule in event["rules"]],
+        "rules": [rule["name"] for rule in event["rules"]],
+        "source_ids": event["source_ids"], "classification": result.state,
+        "mapping": " · ".join(f'{p["service"]} / {p["name"]}' for p in result.plans),
+        "reason": result.reason, "fingerprint": digest,
+    }
+
+
 async def process_run(engine, run_id, options, transport, ariel_lock, mock_client):
     trace_id = ""
     with Session(engine) as db:
@@ -159,6 +192,8 @@ async def process_run(engine, run_id, options, transport, ariel_lock, mock_clien
                 if raw is None:
                     raise RemoteError("선택한 Offense를 다시 조회할 수 없습니다.")
                 with Session(engine) as db:
+                    if engine.dialect.name == "postgresql":
+                        db.connection().exec_driver_sql("SELECT pg_advisory_xact_lock(710301)")
                     names = {row.id: row.name for row in db.scalars(select(Rule))}
                     event = normalize(raw, names, allow_mock_default=options.mode == "mock")
                     run = db.get(CollectionRun, run_id)
@@ -166,21 +201,19 @@ async def process_run(engine, run_id, options, transport, ariel_lock, mock_clien
                     start = datetime.fromisoformat(run.scope["start"])
                     end = datetime.fromisoformat(run.scope["end"])
                     detected_at = timestamp(datetime.fromisoformat(event["start_time"]))
-                    classification = classify(db, event)
-                    current = {
-                        "id": event["id"],
-                        "detected_at": event["start_time"],
-                        "rule_ids": [rule["id"] for rule in event["rules"]],
-                        "rules": [rule["name"] for rule in event["rules"]],
-                        "source_ids": event["source_ids"],
-                        "classification": classification.state,
-                        "reason": classification.reason,
-                    }
+                    existing = db.get(Offense, offense_id)
+                    result = classify(db, event, existing.manual_policy_id if existing else None)
+                    current = preview_record(db, event, raw, options, result=result)
                     if not timestamp(start) <= detected_at <= timestamp(end) or current != expected:
                         raise QueryError("미리보기 이후 Offense 또는 분류가 변경되어 다시 미리보기 하세요.")
-                with Session(engine) as db:
-                    existing = db.get(Offense, offense_id)
-                    was_complete = bool(existing and existing.status == "수집 완료")
+                    if existing and existing.origin and existing.origin != origin(options):
+                        raise QueryError("다른 QRadar 환경의 Offense입니다. DB를 분리하세요.")
+                    was_complete = bool(existing and existing.status in ("수집 완료", "분류 완료"))
+                    if (was_complete and existing.raw_json == raw and result.state == "분류 완료"
+                            and existing.snapshot.get("plans") == result.plans):
+                        db.commit()
+                        update_item(engine, run_id, offense_id, "duplicate", "동일 원본 및 정책 유지", trace_id)
+                        continue
                     await collect(db, client, key=offense_id, selected_events=[raw])
                     offense = db.get(Offense, offense_id)
                     if offense is None:
@@ -190,9 +223,9 @@ async def process_run(engine, run_id, options, transport, ariel_lock, mock_clien
                         item_status = "excluded"
                     elif state in UNCLASSIFIED:
                         item_status = "unclassified"
-                    elif state == "수집 완료" and was_complete:
+                    elif state in ("수집 완료", "분류 완료") and was_complete:
                         item_status = "duplicate"
-                    elif state == "수집 완료":
+                    elif state in ("수집 완료", "분류 완료"):
                         item_status = "success"
                     else:
                         item_status = "failed"
@@ -201,7 +234,7 @@ async def process_run(engine, run_id, options, transport, ariel_lock, mock_clien
                 update_item(engine, run_id, offense_id, item_status, reason, trace_id)
             except RemoteError as exc:
                 update_item(engine, run_id, offense_id, "failed", str(exc), trace_id)
-            except (QueryError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            except (QueryError, ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
                 reason = str(exc) if isinstance(exc, QueryError) else "QRadar 응답 필드 또는 값 형식 오류"
                 update_item(engine, run_id, offense_id, "failed", reason, trace_id)
             except SQLAlchemyError:
@@ -259,16 +292,18 @@ def preview(data: PreviewRequest, request: Request, db: DB, response: Response):
         transport=getattr(request.app.state, "test_transport", None),
     )
     start, end = timestamp(data.start), timestamp(data.end)
+    limit = min(data.limit, options.max_rows)
     try:
         if data.offense_id is not None:
             raw = asyncio.run(client.get_event(data.offense_id))
             raw_rows = [raw] if raw else []
         else:
-            result = asyncio.run(client.list_events(offset=0, limit=options.max_rows))
+            params = {"period": (int(start.timestamp() * 1000), int(end.timestamp() * 1000))} if options.mode == "real" else {}
+            result = asyncio.run(client.list_events(offset=data.offset, limit=limit, **params))
             if result.state != "complete":
                 raise RemoteError("QRadar Offense 목록 조회 실패")
             raw_rows = list(result.rows)
-    except (RemoteError, ValueError, KeyError, TypeError, OverflowError) as exc:
+    except (RemoteError, ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
         detail = str(exc) if isinstance(exc, RemoteError) else "QRadar Offense 응답 형식 오류"
         return preview_failure(options, client, detail, 502)
 
@@ -282,20 +317,13 @@ def preview(data: PreviewRequest, request: Request, db: DB, response: Response):
             detected_at = datetime.fromisoformat(event["start_time"])
             if not start <= timestamp(detected_at) <= end:
                 continue
-            result = classify(db, event)
-        except (ValueError, KeyError, TypeError, OverflowError):
+            if not matches_filters(raw, event, data):
+                continue
+            rows.append(preview_record(db, event, raw, options))
+        except (ValueError, KeyError, TypeError, OverflowError, OSError):
             return preview_failure(options, client, "QRadar Offense 응답 필드 또는 시간 형식 오류", 502)
-        rows.append({
-            "id": event["id"],
-            "detected_at": detected_at.isoformat(),
-            "rule_ids": [rule["id"] for rule in event["rules"]],
-            "rules": [rule["name"] for rule in event["rules"]],
-            "source_ids": event["source_ids"],
-            "classification": result.state,
-            "reason": result.reason,
-        })
     if data.offense_id is not None and not rows:
-        return preview_failure(options, client, "선택한 Offense가 조회 기간에 없습니다.", 404)
+        return preview_failure(options, client, "선택한 Offense가 조회 조건에 없습니다.", 404)
 
     now = datetime.now(UTC)
     db.execute(delete(CollectionPreview).where(CollectionPreview.expires_at < now))
@@ -308,19 +336,24 @@ def preview(data: PreviewRequest, request: Request, db: DB, response: Response):
         "preview_id": preview_id,
         "mode": options.mode,
         "expires_at": now + timedelta(minutes=10),
-        "truncated": data.offense_id is None and len(raw_rows) >= options.max_rows,
+        "truncated": data.offense_id is None and len(raw_rows) >= limit,
+        "offset": data.offset, "limit": limit, "scanned": len(raw_rows),
         "offenses": rows,
     }
 
 
 @router.post("/runs", status_code=202)
 def start_run(data: RunRequest, request: Request, db: DB, background: BackgroundTasks):
+    if request.app.state.empty_profile and request.app.state.connection.mode == "mock":
+        raise HTTPException(409, "Mock 수집은 별도의 시연 DB에서 실행하세요.")
     preview = db.get(CollectionPreview, data.preview_id)
     if not preview or preview.confirmed_at is not None:
         raise HTTPException(409, "미리보기가 없거나 이미 사용되었습니다. 다시 조회하세요.")
     if timestamp(preview.expires_at) <= datetime.now(UTC):
         raise HTTPException(409, "미리보기가 만료되었습니다. 다시 조회하세요.")
     options: Options = request.app.state.connection
+    if preview.records and "fingerprint" not in preview.records[0]:
+        raise HTTPException(409, "업데이트 전 미리보기입니다. 다시 조회하세요.")
     if options.mode != preview.mode:
         raise HTTPException(409, "QRadar 모드가 변경되었습니다. 다시 미리보기 하세요.")
     if not set(data.offense_ids) <= set(preview.offense_ids):
@@ -347,6 +380,14 @@ def start_run(data: RunRequest, request: Request, db: DB, background: Background
         request.app.state.qradar,
     )
     return {"id": run_id, "status": "pending", "trace_id": trace_id}
+
+
+@router.get("/runs")
+def history(db: DB, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return [public_run(db, run) for run in db.scalars(
+        select(CollectionRun).order_by(CollectionRun.created_at.desc()).limit(30)
+    )]
 
 
 @router.get("/runs/{run_id}")

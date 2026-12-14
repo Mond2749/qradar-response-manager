@@ -2,6 +2,12 @@
 
 이 문서는 전체 단계의 **논리 모델 제안**이다. STEP 3에서 실제로 적용한 [초기 마이그레이션](../backend/migrations/versions/79f06bde98f4_mock_collection_and_policy_management.py)과 [현재 테이블 및 논리 모델 대응 관계](STEP3.md)를 함께 참고한다. 승인과 발송 관련 엔터티는 후속 구현 대상이다.
 
+## STEP 6 Offense 보존
+
+Alembic d630fb5182aa는 offense.raw_json과 logsource_ids를 PostgreSQL JSONB로 저장한다. detected_at은 start_time 기준이다. description, offense_type, offense_source, qradar_status 및 first_persisted_time, last_updated_time, last_persisted_time, close_time을 별도 관리한다. 원본이 없던 기존 행은 정규화 값만 이관한다. 재수집하면 같은 ID의 최근 상세 원본을 유지한다. origin은 신규 수집의 Mock 구분 또는 콘솔 주소 해시다. 여러 인스턴스를 한 DB에서 관리하지 않는다.
+
+manual_policy_id는 담당자가 지정한 정책이며 변경 전후와 사유를 offense_decision에 남긴다. 기존 subject_case와 log_row는 재분류로 이관하지 않는다. 시스템의 하위 정책에는 Description 키워드·제외·비교 방식, 추출 설정에는 summary_aql 및 summary_fields를 추가한다. 로그소스의 source_type과 행위 유형은 별도 관리한다.
+
 ## STEP 3-1 추가 스키마
 
 [필드 매핑 마이그레이션](../backend/migrations/versions/c25f4463ebdc_field_mapping.py)은 `extraction.field_mapping` JSON 열을 추가한다. 기존 행의 기본값은 빈 객체다. 사용자 ID와 이름은 기존 전용 열을 사용한다. [연동 시험](QRADAR_INTEGRATION.md)의 토큰·CA, 응답 본문과 검색 이력은 저장하지 않는다. 선택한 신규 카탈로그만 기존 룰·로그소스 테이블에 추가한다.

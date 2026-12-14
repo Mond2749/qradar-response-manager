@@ -28,6 +28,12 @@ export interface Policy {
   explanation: string
   severity: string
   description: string
+  description_keywords: string[]
+  exclude_keywords: string[]
+  keyword_mode: 'contains' | 'exact'
+  keyword_logic: 'AND' | 'OR'
+  summary_aql: string
+  summary_fields: string[]
   keywords: string[]
   aql: string
   fields: string[]
@@ -98,6 +104,9 @@ export interface Subject extends Employee {
   count: number
 }
 export interface Offense {
+  description: string | null
+  offense_type: string | null
+  qradar_status: string | null
   id: number
   service_id: number | null
   detected_at: string
@@ -119,7 +128,11 @@ export interface Logs {
   fields: string[]
   logs: Record<string, string>[]
 }
-export type OffenseDetail = Offense & Logs & { subjects: Subject[]; history: HistoryRow[]; executions: Execution[] }
+export type OffenseDetail = Offense & Logs & {
+  raw_json: Record<string, unknown> | null
+  manual_policy_id: number | null
+  origin: 'mock' | 'real' | null
+  subjects: Subject[]; history: HistoryRow[]; executions: Execution[] }
 export type SubjectDetail = Subject & Logs & {
   executions: Execution[]
   review_comment: string
@@ -157,13 +170,14 @@ export interface MaterialsPreview {
 }
 export interface HistoryRow { created_at: string; status: string; reason: string }
 export interface Execution { stage: string; query: string; status: string; elapsed_ms: number; count: number }
-export interface Source { id: number; service_id: number | null; name: string; active: boolean; action: string }
+export interface Source { source_type: string; id: number; service_id: number | null; name: string; active: boolean; action: string }
 export interface CollectionPreviewOffense {
   id: number
   detected_at: string
   rule_ids: number[]
   rules: string[]
   source_ids: number[]
+  mapping: string
   classification: string
   reason: string
 }
@@ -171,6 +185,9 @@ export interface CollectionPreview {
   preview_id: string
   mode: 'mock' | 'real'
   expires_at: string
+  offset: number
+  limit: number
+  scanned: number
   truncated: boolean
   offenses: CollectionPreviewOffense[]
 }
