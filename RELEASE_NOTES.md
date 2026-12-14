@@ -1,6 +1,6 @@
 # QRadar Response Manager v1.0.0-rc.1
 
-사내 합성 검증 후보. 정식 운영과 GitHub 공개는 보류한다. 운영 DB 대신 새 데이터 폴더와 격리된 Compose 볼륨을 사용한다. 최초 관리자 설정, 수집·검토·발송·회신, JDBC, 오류 복구 순서는 COMPANY_VALIDATION_GUIDE.md를 따른다. Windows의 JDBC는 승인된 JDK와 Driver를 별도 공급해야 한다. Linux는 Docker Engine, Compose, TLS 인증서, 임의 DB 암호가 필요하다.
+가상 데이터로 검증한 사내 시험용 후보입니다. 공개 범위는 소스·문서·합성 예시입니다. 운영 전환과 정식 태그·릴리스는 사내 검증 이후에 결정합니다. 운영 DB 대신 새 데이터 폴더와 격리된 Compose 볼륨을 사용한다. 최초 관리자 설정, 수집·검토·발송·회신, JDBC, 오류 복구 순서는 COMPANY_VALIDATION_GUIDE.md를 따른다. Windows의 JDBC는 승인된 JDK와 Driver를 별도 공급해야 한다. Linux는 Docker Engine, Compose, TLS 인증서, 임의 DB 암호가 필요하다.
 
 동일 Offense의 추가 이벤트는 자동으로 반영하지 않는다. 전체 정책 이관, 임의 AQL, 모든 실패 단계의 독립 재개, 완전한 감사·보존·키 관리와 실환경 검증은 미완료다. 별도 검증 결과와 HANDOVER.md를 확인한다. 자동 승인이나 자동 발송은 지원하지 않는다.
 

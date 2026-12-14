@@ -4,7 +4,9 @@ QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검�
 
 **v1.0.0-rc.1 · 사내 검증 후보**　[변경 이력](CHANGELOG.md) · [Mock 실행](docs/MOCK_QUICKSTART.md) · [배포 안내](docs/DEPLOYMENT.md) · [보안](SECURITY.md)
 
-> 기본 설정에서는 예약 수집과 메일 발송이 꺼져 있습니다. 실제 사내 환경과 GitHub 공개 권한은 아직 검증 중입니다.
+> 이 저장소에는 소스와 가상 예시를 제공합니다. 사내 검증용 Windows·Linux 패키지와 운영 데이터는 포함하지 않습니다. 정식 v1.0.0 배포는 사내 검증 이후에 결정합니다.
+
+처음 방문하셨다면 [소스에서 Mock 실행하기](docs/MOCK_QUICKSTART.md)를 이용하세요. 기본 설정에서는 예약 수집과 메일 발송이 꺼져 있습니다.
 
 ## 하나의 탐지에서 네 명이 확인되면
 
@@ -28,7 +30,11 @@ QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검�
 
 ## 빠른 시작
 
-### Windows Portable로 확인하기
+### 소스로 실행하기
+
+Python 3.14, Node.js 24와 별도 PostgreSQL 17을 준비합니다. [Mock 실행 안내](docs/MOCK_QUICKSTART.md)에 따라 환경 설정, DB 마이그레이션, 가상 데이터 등록 후 백엔드와 프런트엔드를 시작합니다. 기본 접속 주소는 [로컬 개발 로그인](http://127.0.0.1:5173/login)입니다.
+
+### Windows Portable을 이미 가지고 있다면
 
 검증용 ZIP을 **새 폴더**에 풀고 해당 폴더에서 PowerShell을 엽니다. 기본 포트는 웹 `8000`, PostgreSQL `55432`입니다.
 
@@ -44,7 +50,6 @@ QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검�
 
 | 다른 환경에서 시작하기 | 준비 사항 |
 | --- | --- |
-| [소스에서 Mock 실행](docs/MOCK_QUICKSTART.md) | Python 3.14, Node.js 24, 별도 PostgreSQL 17 |
 | [Linux 오프라인 설치](docs/DEPLOYMENT.md) | linux/amd64, Docker Engine, Compose, TLS 인증서 |
 | [사내 검증 절차](docs/COMPANY_VALIDATION_GUIDE.md) | 가상 데이터와 분리된 DB, 승인된 연결 범위 |
 
@@ -68,6 +73,8 @@ Chrome  →  React · TypeScript  →  FastAPI  →  PostgreSQL 17
 | 가상 탐지 수집, 대상자 분리, 메일 미리보기와 XLSX 내용 | 실제 QRadar API 응답, 정책별 AQL과 대상자 매핑 |
 | 로컬 Mailpit 수신, 승인본 대조, 중복 발송 차단 | 사내 SMTP 인증·TLS·릴레이 정책과 실제 인사 DB |
 | Windows 재시작과 이력 보존, Docker Desktop의 Linux 복구 시험 | 사내 VDI 제약, Rocky Linux 호스트와 사내 인증서 |
+
+로컬 검증에서 Pytest 154건과 Chrome 테스트 28건이 통과했습니다. TypeScript 검사와 프런트엔드 빌드도 통과했습니다. 검증판 이후 변경 사항은 [변경 이력](CHANGELOG.md)에 구분해 두었습니다.
 
 [기능 감사](docs/FUNCTIONAL_AUDIT.md) · [검증 기록과 남은 과제](docs/HANDOVER.md) · [문제 해결](docs/TROUBLESHOOTING.md)
 
