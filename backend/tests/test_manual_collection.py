@@ -145,7 +145,7 @@ async def test_real_manual_pipeline_uses_mock_http_and_existing_field_mapping(ap
         if request.url.path == "/api/ariel/searches/manual-search" and request.method == "DELETE":
             return httpx.Response(202)
         if request.url.path == "/api/ariel/searches/manual-search":
-            return httpx.Response(200, json={"status": "COMPLETED"})
+            return httpx.Response(200, json={"status": "COMPLETED", "record_count":1})
         if request.url.path.endswith("/results"):
             return httpx.Response(200, json={"events": [{
                 "offense_id": 9234, "devicetime": None if missing else event["start_time"]-1000, "rule_id": 3101, "source": 1,
@@ -230,7 +230,7 @@ async def test_real_auth_failure_is_recorded_and_safe_retry_succeeds(api, applic
         if request.url.path == "/api/ariel/searches/retry-search" and request.method == "DELETE":
             return httpx.Response(202)
         if request.url.path == "/api/ariel/searches/retry-search":
-            return httpx.Response(200, json={"status": "COMPLETED"})
+            return httpx.Response(200, json={"status": "COMPLETED", "record_count":1})
         if request.url.path.endswith("/results"):
             return httpx.Response(200, json={"events": [{
                 "offense_id": 9235, "devicetime": event["start_time"]-1000, "rule_id": 3101, "logsourceid": 1,
@@ -405,4 +405,6 @@ async def test_api27_ariel_collection_contract(api, application, engine, fault):
         subject = db.scalars(select(Subject)).one()
         assert subject.user_id=="demo-a" and subject.config["summary_result"]==[{"user_id":"demo-a","newest":now-2000}]
         row = db.scalars(select(LogRow)).one()
-        assert row.subject_id==subject.id and row.payload=={**raw,"rule_id":None if fault=="description" else 3101,"offense_id":9251,"logsourceid":1}
+        scope = row.payload["_qrm_verified_scope"]
+        assert scope["offense_id"] == 9251 and scope["logsourceid"] == 1 and scope["policy_id"] == subject.policy_id
+        assert row.subject_id==subject.id and row.payload=={**raw,"_qrm_verified_scope":scope,"rule_id":None if fault=="description" else 3101,"offense_id":9251,"logsourceid":1}

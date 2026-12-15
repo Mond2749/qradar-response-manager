@@ -51,7 +51,7 @@ export function Registry({ title, exceptions }: { title: string; exceptions: boo
         {!exceptions && <button className="btn" onClick={() => action.run(async () => {
           const result = await request<{added: number}>('/sync/sources', 'POST')
           return `신규 로그소스 ${result.added}건을 추가했습니다.`
-        })}><RefreshCw size={15}/>Mock 동기화</button>}
+        })}><RefreshCw size={15}/>QRadar 목록 동기화</button>}
         <button className="btn primary" onClick={() => {action.clear(); edit('new')}}><Plus size={16}/>{label} 추가</button>
       </div>
     </PageTitle>

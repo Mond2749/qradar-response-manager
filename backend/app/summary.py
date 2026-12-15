@@ -1,5 +1,5 @@
 """정책·Offense별 반환 행을 분리한다. 집계 결과끼리 재집계하지 않는다."""
-from .aql import QueryError, render
+from .aql import QueryError, render, checked_id, field_value, numeric_id, row_scope
 from .mock_query import aggregate, summary_spec
 from .qradar.mock import MockQRadarClient
 from .qradar.live import RemoteError
@@ -28,7 +28,7 @@ async def split_summary(client, plan, event, rows, shared_sources=(), *, strict=
 
 async def _split(client, plan, event, rows, shared_sources, strict):
     field = plan["user_id_field"]
-    result = {r[field]: [] for r in rows}
+    result = {checked_id(field_value(r, field)): [] for r in rows}
     if isinstance(client, MockQRadarClient):
         return {uid:local_summary(plan, event, rows, uid) for uid in result}
     for uid in (sorted(result) if "{{user_id}}" in plan["summary_aql"] else [None]):
@@ -37,25 +37,28 @@ async def _split(client, plan, event, rows, shared_sources, strict):
             raise QueryError("여러 정책이 공유하는 로그소스의 집계 범위를 확인하세요.")
         try:
             page = await client.query_logs(event_id=str(event["id"]), aql=query, plan=plan, event=event,
-                                           stage="summary", source_ids=sources, user_id=uid)
+                                           stage="summary", source_ids=sources, user_id=uid, fetch_all=True)
         except RemoteError as exc:
             raise QueryError("Summary 조회 실패") from exc
         if page.state != "complete":
             raise QueryError("Summary 결과 미완료")
         for item in page.rows:
-            key = item.get(field)
+            try:
+                key = checked_id(field_value(item, field))
+            except QueryError:
+                key = None
             if (not isinstance(key, str) or key not in result or (uid and uid != key)
-                    or item.get("user_id", key) != key or item.get("offense_id",event["id"]) != event["id"]
+                    or (item.get("offense_id") is not None and numeric_id(item["offense_id"]) != event["id"])
                     or item.get("policy_id",plan["id"]) != plan["id"]
                     or item.get("service_id",plan.get("service_id")) != plan.get("service_id")):
                 if strict:
                     raise QueryError("Summary 식별 또는 범위 불일치")
                 continue
-            if item.get("logsourceid") is not None and item["logsourceid"] not in sources:
+            if item.get("logsourceid") is not None and numeric_id(item["logsourceid"]) not in sources:
                 if strict:
                     raise QueryError("Summary 시스템 또는 룰 범위 불일치")
                 continue
-            if item.get("rule_id") is not None and item["rule_id"] not in plan.get("rules", []):
+            if item.get("rule_id") is not None and numeric_id(item["rule_id"]) not in plan.get("rules", []):
                 if strict:
                     raise QueryError("Summary 시스템 또는 룰 범위 불일치")
                 continue

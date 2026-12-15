@@ -8,7 +8,7 @@ test('소명 검토에서 대상자별 메일과 Excel 확인', async ({page}) =
   await dialog.getByLabel('사번').fill('test-step8')
   await dialog.getByLabel('이름').fill('가상 검토자')
   await dialog.getByLabel('부서').fill('가상 부서')
-  await dialog.getByLabel('직급').fill('가상 직급')
+  await expect(dialog.getByLabel('직급')).toHaveCount(0)
   await dialog.getByLabel('이메일').fill('step8@example.invalid')
   await dialog.getByRole('button',{name:'저장'}).click()
   await expect(page.getByText('가상 검토자')).toBeVisible()

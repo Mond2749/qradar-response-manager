@@ -14,6 +14,10 @@ const userQuery = `SELECT * FROM events WHERE logsourceid IN ({{logsource_ids}})
 function PolicyFields({ policy, services, children }: { policy?: Policy; services: Service[]; children: ReactNode }) {
   const [system, setSystem] = useState(policy?.service_id)
   const [mode, setMode] = useState(policy?.identity_mode ?? 'events')
+  const [scope, setScope] = useState(policy?.query_mode ?? 'offense')
+  const [daily, setDaily] = useState(policy?.aggregation.period_mode === 'day_kst')
+  const [late, setLate] = useState(Number(policy?.aggregation.late_minutes ?? 0))
+  const [dedicated, setDedicated] = useState(!!(policy?.aggregation.dedicated_source_ids as number[] | undefined)?.length)
   const [query, setQuery] = useState(policy?.aql || events)
   const [summaryFields, setSummaryFields] = useState(policy?.summary_fields.join(', ') ?? '')
   const [fields, setFields] = useState(policy?.fields.join(', ') ?? 'marker, action')
@@ -22,7 +26,7 @@ function PolicyFields({ policy, services, children }: { policy?: Policy; service
   const rules = useData<Rule[]>('/rules',revision)
   const ready = !!(sources.data && rules.data)
   return <>
-    <label>시스템<select name="service_id" required value={system ?? ''} onChange={e => setSystem(Number(e.target.value))}>
+    <label>시스템<select name="service_id" required value={system ?? ''} onChange={e => {setSystem(Number(e.target.value));setDedicated(false)}}>
       <option value="">시스템 선택</option>
       {services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
     </select></label>
@@ -49,7 +53,7 @@ function PolicyFields({ policy, services, children }: { policy?: Policy; service
     </label>
     <input type="hidden" name="loaded" value={ready ? 'yes' : 'no'}/>
     <label>연결 로그소스 · 복수 선택
-      {sources.data && <select multiple name="source_ids" key={system} defaultValue={policy?.source_ids.map(String)}>
+      {sources.data && <select multiple name="source_ids" onChange={()=>setDedicated(false)} key={system} defaultValue={policy?.source_ids.map(String)}>
         {sources.data.filter(s => s.service_id === system).map(s => <option key={s.id} value={s.id}>{s.id} · {s.name}</option>)}
       </select>}
     </label>
@@ -70,18 +74,37 @@ function PolicyFields({ policy, services, children }: { policy?: Policy; service
     <details className="span-all query-test">
       <summary>QRadar 반환 필드 매핑</summary>
       <div className="fields">
-        {Object.entries({event_time:'로그 발생 시간', logsource_id:'로그소스 식별', source_ip:'출발지 IP', raw_log:'원본 로그'}).map(([key, label]) =>
+        {Object.entries({event_time:'로그 발생 시간', logsource_id:'로그소스 식별', source_ip:'출발지 IP', raw_log:'원본 로그', department:'부서 반환 필드'}).map(([key, label]) =>
           <label key={key}>{label}<input name={'map_' + key} defaultValue={policy?.field_mapping[key] ?? ''} placeholder={key === 'logsource_id' ? '기본 logsourceid' : '반환 열 이름'}/></label>)}
       </div>
       <label>사용자 정의 매핑 · 표준명과 반환 열의 JSON 객체
         <textarea name="custom_mapping" defaultValue={JSON.stringify(Object.fromEntries(Object.entries(policy?.field_mapping ?? {})
-          .filter(([key]) => !['event_time', 'logsource_id', 'source_ip', 'raw_log'].includes(key))))}/>
+          .filter(([key]) => !['event_time', 'logsource_id', 'source_ip', 'raw_log', 'department'].includes(key))))}/>
       </label>
     </details>
-    <label>원본 조회 방식<select name="query_mode" defaultValue={policy?.query_mode} onChange={e => {
+    <label>원본 조회 방식<select name="query_mode" value={scope} onChange={e => {
+      setScope(e.target.value)
+      if(e.target.value==='policy_user') {
+        setMode('field')
+        if([events,userQuery].includes(query)) setQuery(userQuery.replace(period, "AND \"ACTION\" = 'download'"))
+        return
+      }
       if (e.target.value !== 'custom' && [events, userQuery].includes(query)) setQuery(e.target.value === 'user' ? userQuery : events)
-    }}><option value="offense">Offense ID</option><option value="user">User ID</option><option value="custom">사용자 정의 AQL</option></select></label>
-    <label>조회 기간 (분)<input name="minutes" type="number" required min="1" max="10080" defaultValue={policy?.minutes ?? 60}/></label>
+    }}><option value="offense">Offense ID</option><option value="user">User ID</option><option value="policy_user">사용자·정책 전체 조회</option><option value="custom">사용자 정의 AQL</option></select></label>
+    {scope==='policy_user' && <fieldset className="span-all fields">
+      <legend>근거와 전체 조회 범위</legend>
+      <p className="span-all">Offense 필드 방식과 offense_source를 사용하세요. Raw에 사용자 ID와 이름, 로그소스, 시간, 행위 필드를 반환하고 사용자 조건의 필드명을 맞추세요. ACTION 예시는 실제 행위 조건으로 바꾸세요. INOFFENSE는 근거 조회에 자동 적용합니다. Summary AQL은 비워 두세요.</p>
+      <label>기간 방식<select name="period_mode" value={daily?'day_kst':'rolling'} onChange={e=>setDaily(e.target.value==='day_kst')}>
+        <option value="rolling">조회 기간</option><option value="day_kst">당일 (KST)</option></select></label>
+      {daily && <>
+        <label>업무일 기준<select name="business_days_back" defaultValue={Number(policy?.aggregation.business_days_back ?? 0)}>
+          <option value="0">Offense 시작일</option><option value="1">전일 배치</option></select></label>
+        <label>지연 수신 (분)<input type="number" required min={0} max={1440} value={late} name="late_minutes" onChange={e=>setLate(Number(e.target.value))}/></label>
+        <p>연결 최대 조회 기간을 {1440+late}분 이상으로 설정하세요. devicetime은 업무일 하루로 제한합니다.</p>
+      </>}
+      <label className="span-all"><input type="checkbox" name="dedicated" checked={dedicated} onChange={e=>setDedicated(e.target.checked)}/> 선택한 로그소스 모두가 해당 업무 전용임을 확인했습니다. 혼합 소스는 행위 필터가 필요합니다.</label>
+    </fieldset>}
+    {scope==='policy_user' && daily ? <input type="hidden" name="minutes" value={1440+late}/> : <label>조회 기간 (분)<input name="minutes" type="number" required min="1" max="10080" defaultValue={policy?.minutes ?? 60}/></label>}
     <label>최대 결과 (건)<input name="max_rows" type="number" required min="1" max="10000" defaultValue={policy?.max_rows ?? 500}/></label>
     <label>타임아웃 (초)<input name="timeout" type="number" required min="1" max="120" defaultValue={policy?.timeout ?? 15}/></label>
     <label className="span-all">Raw · 원본 로그 추출 AQL
@@ -95,9 +118,9 @@ function PolicyFields({ policy, services, children }: { policy?: Policy; service
     <QueryTest policy={policy} fields={fields} setFields={setFields} summaryFields={summaryFields} setSummaryFields={setSummaryFields}/>
     <label className="span-all">추출 필드 · 쉼표로 구분
       <input name="fields" value={fields} onChange={e => setFields(e.target.value)} /></label>
-    <label className="span-all">집계 조건 · JSON 객체 (설정만 저장)
+    <label className="span-all">추가 집계 조건 · JSON 객체
       <small>raw_schema · summary_schema 배열에서 key, label, format(text/number/kst), required를 설정합니다. 배열 순서가 요약 출력 순서입니다.</small>
-      <input name="aggregation" defaultValue={JSON.stringify(policy?.aggregation ?? {})} /></label>
+      <input name="aggregation" defaultValue={JSON.stringify(Object.fromEntries(Object.entries(policy?.aggregation ?? {}).filter(([key])=>!['period_mode','business_days_back','late_minutes','dedicated_source_ids'].includes(key))))} /></label>
     <p className="span-all unit">메일·요약·Excel 템플릿은 각 템플릿 관리 화면에서 시스템 또는 정책 단위로 연결합니다.</p>
     <input type="hidden" name="mail_template" value={policy?.mail_template ?? ''}/>
     <input type="hidden" name="summary_template" value={policy?.summary_template ?? ''}/>
@@ -119,10 +142,18 @@ function policyValues(form: FormData) {
   try {
     field_mapping = JSON.parse(read('custom_mapping') || '{}')
     if (!field_mapping || typeof field_mapping !== 'object' || Array.isArray(field_mapping)) throw Error()
-    for (const key of ['event_time', 'logsource_id', 'source_ip', 'raw_log']) {
+    for (const key of ['event_time', 'logsource_id', 'source_ip', 'raw_log', 'department']) {
       if (read('map_' + key)) field_mapping[key] = read('map_' + key)
     }
     aggregation = JSON.parse(read('aggregation') || '{}')
+    if(!aggregation || Array.isArray(aggregation) || typeof aggregation!=='object') throw Error()
+    for(const k of ['period_mode','business_days_back','late_minutes','dedicated_source_ids']) delete aggregation[k]
+    if(read('query_mode')==='policy_user'){
+      if(form.has('dedicated')) aggregation.dedicated_source_ids=form.getAll('source_ids').map(Number)
+      if(read('period_mode')==='day_kst') Object.assign(aggregation,{
+        period_mode:'day_kst',business_days_back:Number(read('business_days_back')),late_minutes:Number(read('late_minutes')),
+      })
+    }
   } catch {
     throw new Error('사용자 정의 매핑과 집계 조건에 올바른 JSON 객체를 입력하세요.')
   }
@@ -213,7 +244,7 @@ export function Catalog({ title, path }: { title: string; path: string }) {
 
   return <div className="module">
     <PageTitle title={title}>
-      {path==='/policies' && <div className="flex gap-2"><a className="btn" href="/rules">QRadar 룰 매핑</a><a className="btn" href="/exceptions">탐지 예외 관리</a></div>}
+      {path==='/policies' && <div className="flex gap-2"><a className="btn" href="/excel-settings">정책별 Excel 열</a><a className="btn" href="/rules">QRadar 룰 매핑</a><a className="btn" href="/exceptions">탐지 예외 관리</a></div>}
       {extraction && <a className="btn" href="/integrations">QRadar Ariel 실행</a>}
       {extraction && <button className="btn primary" onClick={() => {action.clear(); edit('new')}}>AQL 직접 실행 · Mock</button>}
       {!extraction && <button className="btn primary" onClick={() => { action.clear(); edit('new') }}>

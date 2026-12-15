@@ -33,7 +33,7 @@ MESSAGES = {
     "TLS":"HTTPS 연결 실패", "CERT":"SSL 인증서 검증 실패", "TIMEOUT":"응답 시간 초과",
     "CONNECT_TIMEOUT":"연결 시간 초과", "AUTH":"401 인증 실패", "DENIED":"403 권한 부족",
     "NOT_FOUND":"404 경로 또는 항목 없음", "VERSION":"API 버전 불일치", "THROTTLE":"429 요청 제한",
-    "REMOTE":"QRadar 서버 오류", "JSON":"응답 JSON 파싱 오류", "MAPPING":"응답 필드 매핑 오류",
+    "RANGE":"응답 페이지 범위 검증", "REMOTE":"QRadar 서버 오류", "JSON":"응답 JSON 파싱 오류", "MAPPING":"응답 필드 매핑 오류",
     "REQUEST":"요청 설정 또는 응답 형식 오류", "MIXED":"대상자 또는 범위 혼입 차단",
     "SEARCH":"검색 실행", "SEARCH_ERROR":"AQL 검색 실패", "CANCEL":"검색 취소",
     "CLEANUP":"임시 검색 정리", "PROBE":"연동 시험", "NETWORK":"TCP 및 인증서 점검",
@@ -51,7 +51,7 @@ ENUMS = {
     "area":{"services","policies","offenses","subjects","employees","integration","rules","sources",
             "exceptions","aql","mock","sync","health","extraction","diagnostics"},
 }
-NUMBERS = {"status","exit","elapsed_ms","count","policy_id","port","failures"}
+NUMBERS = {"status","exit","elapsed_ms","count","policy_id","port","failures","range_offset","range_limit","range_start","range_end","range_total","expected_count"}
 TRACE = contextvars.ContextVar("request_trace", default="")
 SEARCH = contextvars.ContextVar("search_trace", default="")
 _LOCK = threading.Lock()
@@ -101,7 +101,7 @@ def sanitized(row):
             out[key] = value
         elif key in NUMBERS and type(value) is int and abs(value) < 2**33:
             out[key] = value
-        elif key in ("mixed","timeout","masked","mapping_error") and type(value) is bool:
+        elif key in ("mixed","timeout","masked","mapping_error","header_present") and type(value) is bool:
             out[key] = value
         elif key == "version" and isinstance(value,str) and re.fullmatch(r"\d{1,3}(\.\d{1,3})?",value):
             out[key] = value
@@ -298,7 +298,7 @@ def query_outcome(error):
         return "VERSION"
     if "시간 초과" in error:
         return "TIMEOUT"
-    if any(word in error for word in ("혼입","대상자 또는 탐지 범위","이름 충돌","동일 ID")):
+    if any(word in error for word in ("혼입","대상자 또는 탐지 범위","이름 충돌","동일 ID","_MISMATCH]","SOURCE_CONFLICT]","대상자 불일치")):
         return "MIXED"
     if any(word in error for word in ("필드","매핑","식별","응답 형식","응답 오류")):
         return "MAPPING"

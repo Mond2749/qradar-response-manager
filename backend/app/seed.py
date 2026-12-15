@@ -15,7 +15,7 @@ def base_seed(db: Session):
     if db.scalar(select(Roster.id)):
         return
     db.add_all(Rule(id=k, name=v) for k, v in RULES.items())
-    for name, title in [("CandyTops", "문서 반출 검토"), ("CandyMobile", "모바일 접근 검토")]:
+    for name, title in [("DemoPortal", "문서 반출 검토"), ("DemoMobile", "모바일 접근 검토")]:
         service = Service(name=name)
         db.add(service)
         db.flush()
@@ -44,7 +44,7 @@ def seed(db: Session):
         return
     db.add(DemoVersion(id=3))
     systems = []
-    for original, label in [("CandyTops", "캔디탑스"), ("CandyMobile", "캔디모바일")]:
+    for original, label in [("DemoPortal", "가상포털"), ("DemoMobile", "가상모바일")]:
         service = db.scalar(select(Service).filter_by(name=label))
         if not service:
             service = db.scalar(select(Service).filter_by(name=original))

@@ -63,7 +63,7 @@ function UploadForm({ done }: { done: (message: string) => void }) {
   </form>
 }
 
-type Person = Employee & { id: number; department: string; position: string }
+type Person = Employee & { id: number; department: string }
 
 export function Employees() {
   const [person, edit] = useState<Partial<Person>>()
@@ -79,8 +79,8 @@ export function Employees() {
     <Feedback error={error} notice={action.notice}/>
     <section className="panel">
       <div className="toolbar"><input type="search" placeholder="ID, 이름, 이메일 검색" value={term} onChange={e => search(e.target.value)}/></div>
-      <Table columns={['사번 / 사용자 ID', '이름', '부서', '직급', '이메일', '검증 결과', '관리']}>
-        {data?.filter(r => [r.user_id, r.user_name, r.department, r.position, r.email].join(' ').toLowerCase().includes(term.toLowerCase())).map((r, i) => <tr key={i}><td>{r.user_id}</td><td>{r.user_name}</td><td>{r.department}</td><td>{r.position}</td><td>{r.email || '—'}</td>
+      <Table columns={['사번 / 사용자 ID', '이름', '부서', '이메일', '검증 결과', '관리']}>
+        {data?.filter(r => [r.user_id, r.user_name, r.department, r.email].join(' ').toLowerCase().includes(term.toLowerCase())).map((r, i) => <tr key={i}><td>{r.user_id}</td><td>{r.user_name}</td><td>{r.department}</td><td>{r.email || '—'}</td>
           <td><Status value={r.status} /></td><td><button className="btn" onClick={() => edit(r)}>수정</button></td></tr>)}
       </Table>
     </section>
@@ -95,7 +95,7 @@ export function Employees() {
         })
       }}>
         <p>정책의 AQL 사용자 ID 필드는 사번과, 이름 필드는 이름과 대조합니다.</p>
-        <div className="fields">{Object.entries({user_id:'사번', user_name:'이름', department:'부서', position:'직급', email:'이메일'}).map(([key,label]) =>
+        <div className="fields">{Object.entries({user_id:'사번', user_name:'이름', department:'부서', email:'이메일'}).map(([key,label]) =>
           <label key={key}>{label}<input name={key} type={key === 'email' ? 'email' : 'text'} required={key.startsWith('user_')}
             defaultValue={person[key as keyof Person] ?? ''}/></label>)}</div>
         <Feedback error={action.error}/><Submit busy={action.busy}/>

@@ -375,7 +375,7 @@ function Console({ initial }: {initial: Options}) {
             <label>연결 제한 (초)<input type="number" name="connect_timeout" min={1} max={30} required defaultValue={options.connect_timeout}/></label>
             <label>검색 제한 (초)<input type="number" name="search_timeout" min={1} max={120} required defaultValue={options.search_timeout}/></label>
             <label>최대 결과 (건)<input type="number" name="max_rows" min={1} max={100} required defaultValue={options.max_rows}/></label>
-            <label>최대 조회 기간 (분)<input type="number" name="max_minutes" min={1} max={1440} required defaultValue={options.max_minutes}/></label>
+            <label>최대 조회 기간 (분)<input type="number" name="max_minutes" min={1} max={2880} required defaultValue={options.max_minutes}/></label>
             <label className="check"><input type="checkbox" name="auto_collect" defaultChecked={options.auto_collect}/>자동 수집 설정</label>
             <label>수집 주기 (분)<input type="number" name="interval_minutes" min={5} max={1440} required defaultValue={options.interval_minutes}/></label>
           </div>

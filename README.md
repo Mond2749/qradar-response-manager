@@ -2,7 +2,7 @@
 
 QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검토하고, 소명 요청 메일과 Excel을 작성해 회신까지 기록**하는 웹 애플리케이션입니다.
 
-**v1.0.0-rc.1 · 사내 검증 후보**　[변경 이력](CHANGELOG.md) · [Mock 실행](docs/MOCK_QUICKSTART.md) · [배포 안내](docs/DEPLOYMENT.md) · [보안](SECURITY.md)
+**v1.0.0-rc.2-hotfix.9 · Windows 사내 검증 후보**　[HF별 검증 기록](docs/HF9_VALIDATION.md)　[변경 이력](CHANGELOG.md) · [Mock 실행](docs/MOCK_QUICKSTART.md) · [배포 안내](docs/DEPLOYMENT.md) · [보안](SECURITY.md)
 
 > 이 저장소에는 소스와 가상 예시를 제공합니다. 사내 검증용 Windows·Linux 패키지와 운영 데이터는 포함하지 않습니다. 정식 v1.0.0 배포는 사내 검증 이후에 결정합니다.
 
@@ -25,7 +25,9 @@ QRadar에서 탐지한 내부정보 유출 의심 건을 **대상자별로 검�
 | 5. 회신·완료 | Outlook에서 회신을 확인한 뒤 소명 내용과 검토 의견을 기록합니다. | 소명 진행 → 회신 완료 → 소명 완료 |
 
 - 동일한 사용자라도 시스템이나 정책이 다르면 별도 건으로 관리합니다. 조건이 같은 검토 대기 건은 담당자가 선택해 묶습니다.
-- 같은 Offense를 다시 수집해도 나중에 추가된 이벤트는 자동으로 반영하지 않습니다.
+- 같은 Offense의 추가 이벤트는 자동 반영되지 않습니다. 관리자는 **환경 설정 → 연동·보안 관리**에서 근거와 전체 조회를 비교하고, 승인 이력이 없는 단일 초안만 미리보기 후 갱신할 수 있습니다.
+- 기본 요약은 KST 탐지일·정책·건수입니다. 상세 Excel은 설정이 없으면 발생일시 한 열만, devicetime이 없으면 탐지정책만 표시합니다. **탐지 정책 관리 → 정책별 Excel 열** 또는 저장한 초안에서 필요한 열을 지정하세요.
+- 주소 미매핑이나 이메일 누락은 관리자만 허용 도메인과 본인 주소를 확인하고 근거 5~300자로 개별 승인할 수 있습니다. 명단 충돌과 중복 주소는 차단됩니다.
 - SMTP 결과가 불명확하면 **전송 확인 필요**에서 결과를 확인합니다. 자동 재발송은 하지 않습니다.
 
 ## 빠른 시작
@@ -71,10 +73,10 @@ Chrome  →  React · TypeScript  →  FastAPI  →  PostgreSQL 17
 | 로컬에서 확인한 항목 | 사내에서 확인할 항목 |
 | --- | --- |
 | 가상 탐지 수집, 대상자 분리, 메일 미리보기와 XLSX 내용 | 실제 QRadar API 응답, 정책별 AQL과 대상자 매핑 |
-| 로컬 Mailpit 수신, 승인본 대조, 중복 발송 차단 | 사내 SMTP 인증·TLS·릴레이 정책과 실제 인사 DB |
-| Windows 재시작과 이력 보존, Docker Desktop의 Linux 복구 시험 | 사내 VDI 제약, Rocky Linux 호스트와 사내 인증서 |
+| 모의 SMTP 수락, 승인본 대조, 중복 발송 차단 | 사내 SMTP 인증·TLS·릴레이 정책과 실제 인사 DB |
+| Windows Portable Mock 검증과 격리 DB 회귀 시험 | 사내 VDI 제약, Rocky Linux 호스트와 사내 인증서 |
 
-로컬 검증에서 Pytest 154건과 Chrome 테스트 28건이 통과했습니다. TypeScript 검사와 프런트엔드 빌드도 통과했습니다. 검증판 이후 변경 사항은 [변경 이력](CHANGELOG.md)에 구분해 두었습니다.
+HF9의 실제 실행 결과와 미검증 범위는 [검증 기록](docs/HF9_VALIDATION.md)에 정리했습니다. 이전 승인본은 취소하고 새 미리보기에서 다시 승인하세요. 이미 수락된 메일은 재발송하지 마세요.
 
 [기능 감사](docs/FUNCTIONAL_AUDIT.md) · [검증 기록과 남은 과제](docs/HANDOVER.md) · [문제 해결](docs/TROUBLESHOOTING.md)
 

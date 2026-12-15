@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import delete, select
 
 from ...core.config import Settings
@@ -47,6 +47,11 @@ class ConnectionSettings(BaseModel):
     max_rows: int = Field(1000, ge=1, le=10000)
     sql: str = Field("", max_length=16000)
     field_mapping: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("field_mapping")
+    @classmethod
+    def ignore_legacy_position(cls, mapping):
+        return {key:value for key,value in mapping.items() if key != "position"}
 
 
 def enabled(settings: Settings) -> bool:
@@ -283,7 +288,7 @@ def _record_sync_failure(db, settings: ConnectionSettings, reason: str) -> HRSyn
 
 def _validate_field_mapping(mapping: dict[str, str]) -> None:
     required = {"user_id", "user_name", "email"}
-    if (not required <= set(mapping) <= required | {"department","position"} or any(not value.strip() for value in mapping.values())
+    if (not required <= set(mapping) <= required | {"department"} or any(not value.strip() for value in mapping.values())
             or len(set(mapping.values())) != len(mapping)):
         raise HTTPException(422, "사용자 ID, 이름, 이메일에 서로 다른 조회 컬럼을 지정하세요.")
 
@@ -350,7 +355,7 @@ def preview_sync(db: DB, request: Request, response: Response):
         db.add(HRStagedEmployee(
             run_id=run.id,
             row_number=row_number,
-            department=mapped.get("department",""), position=mapped.get("position",""),
+            department=mapped.get("department",""),
             user_id=mapped["user_id"],
             user_name=mapped["user_name"],
             email=mapped["email"],
@@ -395,7 +400,7 @@ def confirm_sync(run_id: int, db: DB, request: Request, response: Response):
         raise HTTPException(409, "중복 사번을 확인하세요.")
     if any(e.user_id in manual and manual[e.user_id].user_name!=e.user_name for e in staged):
         raise HTTPException(409,"수동 등록 사용자의 이름이 일치하지 않습니다.")
-    roster = Roster(columns=dict(run.field_mapping))
+    roster = Roster(columns={k:v for k,v in run.field_mapping.items() if k != "position"})
     db.add(roster)
     db.flush()
     db.add_all(
@@ -403,7 +408,7 @@ def confirm_sync(run_id: int, db: DB, request: Request, response: Response):
             roster_id=roster.id,
             user_id=row.user_id,
             user_name=row.user_name,
-            email=row.email, department=row.department, position=row.position,
+            email=row.email, department=row.department,
             manual=getattr(row,"manual",False),
         )
         for row in [*manual.values(),*(r for r in staged if r.user_id not in manual)]
@@ -454,7 +459,7 @@ def sync_history(db: DB, response: Response):
             "status": run.status,
             "driver_id": run.driver_id,
             "query_sha256": run.query_sha256,
-            "field_mapping": run.field_mapping,
+            "field_mapping": {k:v for k,v in run.field_mapping.items() if k != "position"},
             "row_count": run.row_count,
             "staged_count": run.staged_count,
             "invalid_count": run.invalid_count,

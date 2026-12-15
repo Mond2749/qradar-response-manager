@@ -1,4 +1,4 @@
-# 제3자 구성요소 · v1.0.0-rc.1
+# 제3자 구성요소 · v1.0.0-rc.2-hotfix.9
 
 SBOM.json은 Windows 런타임, Python, npm, Linux 이미지 목록을 담는다. Linux 실행 Python 목록은 python-sbom.json, OS 패키지 및 고지는 이미지와 동봉한 저작권 파일을 확인한다. Windows ZIP 내부 DEPENDENCIES.json의 Docker 항목은 기존 빌드 캐시 정보이므로 Linux RC 이미지 검증에는 별도 SBOM.json 및 imageids.txt를 사용한다.
 

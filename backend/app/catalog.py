@@ -27,7 +27,7 @@ class PolicyInput(ServiceInput):
     identity_mode: Literal["events", "field", "custom"] = "events"
     offense_field: Name = "offense_source"
     identity_aql: str = Field("", max_length=10000)
-    query_mode: Literal["offense", "user", "custom"] = "offense"
+    query_mode: Literal["offense", "user", "custom", "policy_user"] = "offense"
     minutes: int = Field(60, ge=1, le=10080)
     max_rows: int = Field(500, ge=1, le=10000)
     timeout: int = Field(15, ge=1, le=120)
@@ -61,6 +61,35 @@ def policy_data(policy: Policy, extraction: Extraction):
 
 
 def save_policy(db, policy, data):
+    period = data.aggregation.get("period_mode", "rolling")
+    if period not in ("rolling", "day_kst"):
+        raise HTTPException(422, "조회 기간 방식을 확인하세요.")
+    if period == "day_kst":
+        if data.query_mode != "policy_user":
+            raise HTTPException(422, "당일 조회는 사용자·정책 전체 조회 방식에서 사용하세요.")
+        from .aql import batch_options, QueryError
+        try:
+            data = data.model_copy(update={"minutes": 1440 + batch_options(data.aggregation)[1]})
+        except QueryError as exc:
+            raise HTTPException(422,str(exc)) from None
+    dedicated = data.aggregation.get("dedicated_source_ids", [])
+    if (not isinstance(dedicated, list) or any(type(sid) is not int or sid <= 0 for sid in dedicated)
+            or len(set(dedicated)) != len(dedicated)):
+        raise HTTPException(422, "업무 전용 로그소스 ID는 중복 없는 양의 정수 목록이어야 합니다.")
+    if dedicated and (data.query_mode != "policy_user" or set(dedicated) != set(data.source_ids)):
+        raise HTTPException(422, "업무 전용 로그소스 ID와 정책에 선택한 로그소스 전체가 일치해야 합니다.")
+    if data.query_mode == "policy_user":
+        from .aql import QueryError, policy_filters, render
+        try:
+            config = data.model_dump()
+            policy_filters(config)
+            if data.offense_field != "offense_source":
+                raise QueryError("정책 전체 조회는 Offense Source 식별 필드를 사용하세요.")
+            event={"id":1,"start_time":"2026-01-01T00:00:00+00:00","offense_source":"qrm-test",
+                   "rules":[]}
+            render(config,event,data.source_ids,"logs")
+        except QueryError as exc:
+            raise HTTPException(422,str(exc)) from None
     for name in ("raw_schema","summary_schema"):
         specs=data.aggregation.get(name,[])
         if not isinstance(specs,list) or len(specs)>100:

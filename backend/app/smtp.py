@@ -99,7 +99,7 @@ def deliver(cfg, mail=None, attachment=None):
         msg["From"], msg["To"], msg["Subject"] = formataddr((cfg.display, cfg.sender)), mail["recipient"], mail["subject"]
         if mail["cc"]:
             msg["Cc"] = mail["cc"]
-        msg["Date"], msg["Message-ID"] = formatdate(localtime=False), make_msgid(domain=cfg.sender.split("@")[1])
+        msg["Date"], msg["Message-ID"] = formatdate(localtime=False), mail.get("message_id") or make_msgid(domain=cfg.sender.split("@")[1])
         result["message_id"] = str(msg["Message-ID"])
         msg.set_content(mail["html"].encode("utf-8"), maintype="text", subtype="html", cte="base64")
         msg.set_param("charset", "utf-8")

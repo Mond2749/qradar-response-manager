@@ -45,7 +45,7 @@ def normalize(raw, rule_names=None, *, allow_mock_default=True):
     if sources is None:
         sources = raw.get("logsource_ids") or raw.get("log_source_ids")
     source_ids = identifiers(sources)
-    incomplete = not source_ids or any(not identifiers([item]) for item in sources)
+    incomplete = not source_ids or not isinstance(sources, list) or any(not identifiers([item]) for item in sources)
     rules = []
     raw_rules = raw.get("rules") or []
     if not isinstance(raw_rules, list):
@@ -73,6 +73,7 @@ def normalize(raw, rule_names=None, *, allow_mock_default=True):
         "id": offense_id, "custom_action": raw.get("action"), "description": description,
         "start_time": offense_timestamp(raw.get("start_time")),
         "last_updated_time": raw.get("last_updated_time"),
+        "last_persisted_time": raw.get("last_persisted_time"),
         "offense_source": raw.get("offense_source"), "offense_type": raw.get("offense_type"),
         "source_ip": raw.get("source_ip"), "rules": rules,
         "source_ids": sorted(source_ids), "incomplete_sources": incomplete,
@@ -107,6 +108,12 @@ def matches(policy, description):
                    for word in policy.description_keywords)
 
 
+def source_only_conditions(conditions):
+    """Only an explicit source-only exception excludes an entire log source."""
+    return {item.source_id for item in conditions
+            if item.active and item.source_id and not (item.rule_id or item.rule_name or item.keyword)}
+
+
 def by_description(db, event, allowed, summary="", manual=None, *, test=False):
     ids = event["source_ids"]
     # An explicitly excluded rule with a known source must not expand the query scope.
@@ -121,8 +128,10 @@ def by_description(db, event, allowed, summary="", manual=None, *, test=False):
     systems = {s.service_id for s in sources if s and s.service_id}
     if len(systems) > 1:
         return Classification("검토 필요", "시스템 매핑 충돌", allowed=allowed)
-    if any(not s or not s.service_id or not s.active for s in sources):
-        return Classification("미분류", "미등록·미매핑 또는 비활성 로그소스", allowed=allowed)
+    invalid = [sid for sid, source in zip(ids, sources) if not source or not source.service_id or not source.active]
+    if invalid:
+        return Classification("미분류", "미등록·미매핑 또는 비활성 로그소스 · ID " +
+                              ", ".join(map(str, invalid)), allowed=allowed)
     system = db.get(Service, systems.pop())
     if not system.active:
         return Classification("비활성", "비활성 시스템", allowed=allowed, service_id=system.id)
@@ -143,10 +152,25 @@ def by_description(db, event, allowed, summary="", manual=None, *, test=False):
                                   allowed=allowed, service_id=system.id)
         policy, = candidates
     config = policy_data(policy, db.get(Extraction, policy.id))
+    # Only policy-selected business sources are queried. Unknown or cross-system
+    # sources were rejected above unless an administrator explicitly excluded them.
+    omitted = set(ids) - set(config["source_ids"]) if config["source_ids"] else set()
+    if omitted:
+        ids = [sid for sid in ids if sid not in omitted]
+        sources = [source for source in sources if source.id in ids]
+    if not ids:
+        return Classification("검토 필요", "정책과 일치하는 업무 로그소스 없음", allowed=allowed, service_id=system.id)
+    if omitted:
+        summary = " / ".join(filter(None, (summary, "정책 조회 범위 외 ID " + ", ".join(map(str, sorted(omitted))))))
     pairs = [[r["id"], sid] for r in allowed for sid in ids if r["source_id"] in (None, sid)]
     if not event["rules"]:
-        # Description 매핑은 룰이 선택 사항이다. 없음과 임의의 룰 허용을 구분한다.
         pairs = [[None, sid] for sid in ids]
+    elif not test and not any(r.get("source_id") is not None for r in allowed):
+        # QRadar REST rule lists often lack explicit row-to-rule links.
+        # Only permit no rule attribution when all rules are allowed and no
+        # explicit rule-level exclusion was applied; do not invent a rule ID.
+        if len(allowed) == len(event["rules"]):
+            pairs.extend([[None, sid] for sid in ids])
     plan = {**config, "service": system.name, "actions": list(dict.fromkeys(s.action for s in sources)),
             "sources": ids, "rules": [r["id"] for r in allowed], "pairs": pairs}
     if (config["source_ids"] and not set(ids) <= set(config["source_ids"])) or any(
@@ -158,14 +182,23 @@ def by_description(db, event, allowed, summary="", manual=None, *, test=False):
 def classify(db, event, manual=None):
     conditions = db.scalars(select(ExceptionCondition).filter_by(active=True).order_by(
         ExceptionCondition.rule_id.is_(None), ExceptionCondition.id)).all()
+    # Preserve the original event/JSON in storage. Apply scope only to classification.
+    ignored = source_only_conditions(conditions) & set(event["source_ids"])
+    original = event
+    if ignored and not event.get("incomplete_sources"):
+        event = {**event, "source_ids": [sid for sid in event["source_ids"] if sid not in ignored]}
+        if not event["source_ids"]:
+            return Classification("제외", "명시적으로 제외된 로그소스만 포함")
+    else:
+        ignored = set()
     allowed, removed = [], []
-    for rule in event["rules"]:
+    for rule in original["rules"]:
         reason = excluded_by(rule, event, conditions)
         if reason:
             removed.append(f'{rule["name"]} ({rule["id"]}) · {reason}')
         else:
             allowed.append(rule)
-    summary = " / ".join(removed)
+    summary = " / ".join(removed + (["명시적 제외 로그소스 ID " + ", ".join(map(str, sorted(ignored)))] if ignored else []))
     if removed and not allowed:
         return Classification("제외", summary)
     mapped = by_description(db, event, allowed, summary, manual)

@@ -12,7 +12,7 @@ import { Table } from '../components/Table'
 const labels: Record<TemplateKind, string> = {mail:'메일', summary:'요약', excel:'Excel'}
 const variableNames = [
   'case_id', 'offense_id', 'detected_at', 'user_id', 'user_name', 'email', 'policy',
-  'service', 'department', 'position', 'deadline', 'explanation', 'progress', 'count', 'summary', 'response_text', 'review_comment',
+  'service', 'department', 'deadline', 'explanation', 'progress', 'count', 'summary', 'response_text', 'review_comment',
 ]
 const excelDefaults = JSON.stringify([
   {label:'Offense ID', variable:'offense_id'},
@@ -294,7 +294,7 @@ export function SubjectMaterials({subjectId}: {subjectId: number}) {
   </section>
 }
 
-function Columns({value,setValue,fields}:{value:string;setValue:(v:string)=>void;fields:string[]}) {
+export function Columns({value,setValue,fields}:{value:string;setValue:(v:string)=>void;fields:string[]}) {
   const [field, type] = useState('')
   let rows: TemplateColumn[]
   try {
@@ -303,10 +303,14 @@ function Columns({value,setValue,fields}:{value:string;setValue:(v:string)=>void
   } catch { return <p>열 설정 JSON을 확인하세요.</p> }
   const save = (next: TemplateColumn[]) => setValue(JSON.stringify(next,null,2))
   function add(key:string) {
-    if (key) save([...rows,{label:key,variable:'log.'+key}])
+    if (key) save([...rows,{label:key,variable:'log.'+key,format:key==='devicetime'?'kst':'auto'}])
   }
   return <div className="span-all">
     <h3>Raw 출력 필드</h3>
+    <label>기본 변수 추가<select value="" onChange={e=>{
+      const key=e.target.value
+      if(key)save([...rows,{label:key,variable:key}])
+    }}><option value="">선택</option>{variableNames.map(key=><option key={key}>{key}</option>)}</select></label>
     <div className="flex flex-wrap gap-2">{fields.map(key => <button type="button" className="btn" key={key}
       disabled={rows.some(r=>r.variable==='log.'+key)} onClick={()=>add(key)}>+ {key}</button>)}</div>
     <div className="toolbar"><input placeholder="Raw 필드명" value={field} onChange={e=>type(e.target.value)}/>

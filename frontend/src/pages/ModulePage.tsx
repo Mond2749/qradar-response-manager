@@ -5,6 +5,8 @@ import { useData } from '../api/useData'
 import { Feedback } from '../components/Controls'
 import { kst } from '../components/CaseEditor'
 import type { CollectionStatus } from '../api/types'
+import { AdminTools } from './AdminTools'
+import { PolicyExcel } from './ExcelSettings'
 import { Reviews } from './Reviews'
 import { Operations } from './Operations'
 import { MailSettings } from './MailSettings'
@@ -30,6 +32,8 @@ export function ModulePage({ item }: { item: MenuItem }) {
     <Reviews routeStage={item.stage}/>
   </div>
   switch (item.path) {
+    case '/rc2-tools': return <div className="module">{heading}<AdminTools/></div>
+    case '/excel-settings': return <div className="module">{heading}<PolicyExcel/></div>
     case '/status': return <div className="module">{heading}<ServiceStatus/></div>
     case '/unclassified': return <Detections key={item.path} unclassified/>
     case '/collections': return <div className="module">{heading}<ManualCollection historyOnly refresh={()=>{}}/></div>
@@ -79,7 +83,7 @@ function ServiceStatus(){
   </section>
 }
 
-type Sent={id:number;case:number;state:string;time?:string;subject:string;recipient:string;trace?:string;local?:boolean}
+type Sent={id:number;message_id?:string;case:number;state:string;time?:string;subject:string;recipient:string;trace?:string;local?:boolean}
 function MailHistory(){
   const [page,setPage]=useState(0)
   const {data,error}=useData<Sent[]>('/mail/history?offset='+page*50)
@@ -90,10 +94,10 @@ function MailHistory(){
       {page+1}페이지
       <button className="btn" disabled={!data||data.length<=50} onClick={()=>setPage(page+1)}>다음</button>
     </div>
-    <Table columns={['처리 일시 (KST)','소명 건','제목','수신자','환경','결과','Trace ID']}>
+    <Table columns={['처리 일시 (KST)','소명 건','제목','수신자','환경','결과','Message-ID','Trace ID']}>
       {data?.slice(0,50).map(r=><tr key={r.id}>
         <td>{r.time?kst(r.time):'—'}</td><td>#{r.case}</td><td>{r.subject}</td><td>{r.recipient}</td>
-        <td>{r.local==null?'—':r.local?'로컬':'SMTP'}</td><td><span className={'badge '+(r.state==='수락'?'done':r.state==='실패'?'error':'waiting')}>{r.state}</span></td><td className="trace-cell">{r.trace||'—'}</td>
+        <td>{r.local==null?'—':r.local?'로컬':'SMTP'}</td><td><span className={'badge '+(r.state==='수락'?'done':r.state==='실패'?'error':'waiting')}>{r.state}</span></td><td>{r.message_id||'—'}</td><td className="trace-cell">{r.trace||'—'}</td>
       </tr>)}
     </Table>
 

@@ -20,7 +20,7 @@ class Options(BaseModel):
     connect_timeout: int = Field(5, ge=1, le=30)
     search_timeout: int = Field(20, ge=1, le=120)
     max_rows: int = Field(10, ge=1, le=100)
-    max_minutes: int = Field(60, ge=1, le=1440)
+    max_minutes: int = Field(60, ge=1, le=2880)
     auto_collect: bool = False
     interval_minutes: int = Field(30, ge=5, le=1440)
 

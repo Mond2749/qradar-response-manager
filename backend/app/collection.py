@@ -4,13 +4,22 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from .aql import QueryError, checked_id, execute
+from .aql import QueryError, checked_id, execute, field_value, row_scope, VERIFIED_SCOPE, POLICY_MODE, scope_matches_plan
 from .classification import classify, decision, normalize, offense_timestamp
-from .models import LogRow, Offense, Subject, Rule
+from .models import LogRow, Offense, Subject, Rule, Roster
 from .roster import Directory
 
 
 def identify(row, config):
+    if VERIFIED_SCOPE in row:
+        try:
+            uid = checked_id(field_value(row, config["user_id_field"]))
+            name = field_value(row, config["user_name_field"])
+        except QueryError:
+            return None
+        if uid != row_scope(row).get("user_id") or not isinstance(name, str) or not name.strip():
+            return None
+        return uid, name.strip()
     uid = row.get(config["user_id_field"])
     name = row.get(config["user_name_field"])
     if not isinstance(uid, str) or not isinstance(name, str) or not uid.strip() or not name.strip():
@@ -21,16 +30,19 @@ def identify(row, config):
     return uid, name
 
 
-async def extract(db, client, plan, event, stages=None, cached=None, checkpoint=None):
+async def extract(db, client, plan, event, stages=None, cached=None, checkpoint=None, stats=None):
     if stages is None:
         stages = {}
+    if stats is None:
+        stats = {}
     if cached is not None:
         ids, rows = set(cached["ids"]), cached["rows"]
+        stats.update(cached.get("stats",{}))
     else:
         stages["Raw AQL"] = "진행"
-        ids, rows = await fetch_raw(db, client, plan, event)
+        ids, rows = await fetch_raw(db, client, plan, event, stats)
         if checkpoint:
-            checkpoint({"ids": sorted(ids), "rows": rows})
+            checkpoint({"ids": sorted(ids), "rows": rows, "stats":stats})
     stages.update({"Raw AQL":"완료", "대상자 분리":"진행"})
     if not rows:
         stages.update({"Raw AQL":"결과 없음","대상자 분리":"대기"})
@@ -40,7 +52,9 @@ async def extract(db, client, plan, event, stages=None, cached=None, checkpoint=
     return rows
 
 
-async def fetch_raw(db, client, plan, event):
+async def fetch_raw(db, client, plan, event, stats=None):
+    if stats is None:
+        stats = {}
     async def search(stage, user=None):
         return (await execute(db, client, plan, event, plan["sources"], plan["rules"], stage, user))["rows"]
 
@@ -49,10 +63,33 @@ async def fetch_raw(db, client, plan, event):
         ids = {checked_id(event.get(field))}
     else:
         identities = await search("identity")
-        ids = {checked_id(r.get(plan["user_id_field"])) for r in identities}
+        ids = {checked_id(field_value(r, plan["user_id_field"])) for r in identities}
         if not ids:
             return ids, []
     rows = []
+    if plan["query_mode"] == POLICY_MODE:
+        if plan["identity_mode"] != "field" or len(ids)!=1:
+            raise QueryError("정책 전체 조회는 Offense Source 단일 대상자 식별이 필요합니다.")
+        uid = next(iter(ids))
+        evidence = await execute(db,client,plan,event,plan["sources"],plan["rules"],"evidence",uid)
+        if not evidence["rows"]:
+            raise QueryError("정책 조건과 일치하는 Offense 근거 로그 없음 · 정책 조건과 조회 기간 확인")
+        from datetime import datetime
+        full = await execute(db,client,plan,event,plan["sources"],plan["rules"],"logs",uid,
+                             datetime.fromisoformat(evidence["start"]),datetime.fromisoformat(evidence["end"]))
+        if len(full["rows"]) < len(evidence["rows"]):
+            raise QueryError("정책 전체 조회 건수가 Offense 근거 조회보다 적습니다. 다시 확인하세요.")
+        # Do not compare on mutable CRE metadata; preserve selected original fields.
+        from collections import Counter
+        import json
+        def fingerprints(items):
+            return Counter(json.dumps({k:v for k,v in r.items() if k not in (VERIFIED_SCOPE,"offense_id","rule_id","policy_id","service_id")},sort_keys=True,ensure_ascii=False) for r in items)
+        if fingerprints(evidence["rows"]) - fingerprints(full["rows"]):
+            raise QueryError("정책 전체 조회에 Offense 근거 행이 누락됨 · 조회 범위 또는 결과 변경 확인")
+        stats.update({"mode":POLICY_MODE,"offense_count":len(evidence["rows"]),"policy_count":len(full["rows"]),
+                      "start":full["start"],"end":full["end"],
+                      "period_mode":plan.get("aggregation",{}).get("period_mode","rolling")})
+        return ids,full["rows"]
     if plan["query_mode"] == "user" or "{{user_id}}" in plan["aql"]:
         for uid in sorted(ids):
             subset = await search("logs", uid)
@@ -68,11 +105,15 @@ async def fetch_raw(db, client, plan, event):
 
 def validate_identity(plan, ids, rows):
     names = {}
-    for row in rows:
+    for index, row in enumerate(rows, 1):
         identity = identify(row, plan)
-        if (not identity or identity[0] not in ids
-                or [row["rule_id"], row["logsourceid"]] not in plan["pairs"]):
-            raise QueryError("식별 오류")
+        scope = row_scope(row)
+        if not identity:
+            raise QueryError(f"대상자 식별 오류 · {index}번째 행 · ID 필드 {plan['user_id_field']} / 이름 필드 {plan['user_name_field']} 확인")
+        if identity[0] not in ids:
+            raise QueryError(f"대상자 불일치 · {index}번째 행 · {plan['user_id_field']}")
+        if not scope_matches_plan(row,plan):
+            raise QueryError(f"정책 매핑 불일치 · {index}번째 행 · 로그소스/룰 범위 확인")
         uid, name = identity
         if names.setdefault(uid, name) != name:
             raise QueryError("동일 ID에 여러 이름이 존재합니다.")
@@ -84,12 +125,19 @@ def validate_identity(plan, ids, rows):
 
 def persist(db, offense, batches):
     directory = Directory(db)
+    if not directory.id:
+        # A blank validation DB must be able to create review cases before HR
+        # integration. No invented employee data or email address.
+        roster = Roster(columns={key:key for key in ("user_id","user_name","department","email")})
+        db.add(roster)
+        db.flush()
+        directory = Directory(db)
     sequence = 0
     for plan, rows in batches:
         plan = plan.copy()
         summaries = plan.pop("_summaries", None)
         from collections import Counter
-        counts = Counter(row[plan["user_id_field"]] for row in rows)
+        counts = Counter(identify(row, plan)[0] for row in rows)
         subjects = {}
         for row in rows:
             uid, name = identify(row, plan)
@@ -234,8 +282,9 @@ async def collect(db, client, extended=False, key=None, selected_events=None, *,
             if cache is None:
                 cache = Control(key=cache_key, data={})
                 db.add(cache)
-            if cache.data.get("plans") != result.plans:
-                cache.data = {"plans":result.plans, "raw":{}, "summary":{}}
+            if (cache.data.get("plans") != result.plans or cache.data.get("revision") != 4
+                    or cache.data.get("event") != event):
+                cache.data = {"revision":4, "event":event, "plans":result.plans, "raw":{}, "summary":{}}
             offense.status = "조회 중"
             checkpoint()
         def save_part(kind, value):
@@ -243,10 +292,15 @@ async def collect(db, client, extended=False, key=None, selected_events=None, *,
             checkpoint()
         try:
             for plan in result.plans:
+                if plan.get("query_mode")==POLICY_MODE and len(result.plans)!=1:
+                    raise QueryError("복수 정책 Offense에서는 정책 전체 조회를 지원하지 않습니다.")
+                stats={}
                 pid = str(plan["id"])
                 rows = await extract(db, client, plan, event, stages,
                                      cache.data["raw"].get(pid) if cache else None,
-                                     (lambda raw: save_part("raw",raw)) if cache else None)
+                                     (lambda raw: save_part("raw",raw)) if cache else None, stats)
+                if stats:
+                    plan={**plan,"scope_stats":stats}
                 if rows and plan.get("summary_aql"):
                     stages["Summary AQL"] = "진행"
                     from .summary import split_summary

@@ -23,7 +23,7 @@ def test_candidate_versions(tmp_path):
         with pytest.raises(ValueError):
             next_rc(tmp_path)
         return
-    base, number = current.rsplit(".", 1)
+    base, number = current.partition("-hotfix.")[0].rsplit(".", 1)
     expected = f"{base}.{int(number) + 1}"
     assert next_rc(tmp_path) == expected
     assert json.loads(lock.read_bytes())["packages"]["node_modules/synthetic"]["version"] == current

@@ -58,8 +58,33 @@ def check_account(name, role):
         raise HTTPException(422, "관리자 계정은 예약된 ID 대신 개인별 ID를 사용하세요.")
 
 
+class SecurityPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    min_password_length: int = Field(12, ge=12, le=64)
+    require_complexity: bool = False
+    idle_minutes: int = Field(30, ge=5, le=60)
+    absolute_minutes: int = Field(30, ge=15, le=720)
+    login_attempts: int = Field(8, ge=3, le=10)
+    lockout_minutes: int = Field(5, ge=5, le=60)
+    ntp_expected: str = Field("", max_length=253, pattern=r"^[A-Za-z0-9.:-]*$")
+
+
+def security_policy(db):
+    record = db.get(Control, "security:local")
+    return SecurityPolicy.model_validate(record.data) if record else SecurityPolicy()
+
+
+def validate_new_password(db, value):
+    policy = security_policy(db)
+    if len(value) < policy.min_password_length:
+        raise HTTPException(422, f"신규 비밀번호 최소 {policy.min_password_length}자 필요")
+    if policy.require_complexity and not all(re.search(p, value) for p in (r"[A-Z]", r"[a-z]", r"[0-9]", r"[^\w\s]")):
+        raise HTTPException(422, "대문자·소문자·숫자·특수문자를 포함하세요.")
+
+
 def add(db, data, role):
     check_account(data.name, role)
+    validate_new_password(db, data.password.get_secret_value())
     key = "account:"+data.name
     if db.get(Control,key):
         raise HTTPException(409,"계정명 또는 권한을 확인하세요.")
@@ -86,13 +111,24 @@ def session(request: Request, response: Response, db: DB):
 
 @router.post("/login")
 def login(data: Credentials, request: Request, response: Response, db: DB):
+    request.state.login_attempted = data.name
     now = time.monotonic()
     ip = request.client.host
+    policy = security_policy(db)
+    # Rate-limit observed client IP and account identifier; no username existence check.
+    failure_keys=(("ip",ip),("account",data.name.casefold()))
     with lock:
-        queue = failures.setdefault(ip,deque(maxlen=8))
-        if len(queue)==8 and now-queue[0]<300:
-            raise HTTPException(429,"로그인 시도 제한 · 5분 뒤 다시 시도하세요.")
-        queue.append(now)
+        for key in list(failures) if len(failures)>10000 else ():
+            q=failures[key]
+            if not q or now-q[-1]>=policy.lockout_minutes*60:
+                failures.pop(key,None)
+        queues=[failures.setdefault(key,deque()) for key in failure_keys]
+        for queue in queues:
+            while queue and now-queue[0] >= policy.lockout_minutes*60:
+                queue.popleft()
+        if any(len(queue)>=policy.login_attempts for queue in queues):
+            raise HTTPException(429,f"로그인 시도 제한 · {policy.lockout_minutes}분 뒤 다시 시도하세요.")
+        for queue in queues: queue.append(now)
     if setup_required(db):
         path = bootstrap()
         if not path.is_file() or not secrets.compare_digest(path.read_bytes(),data.setup.get_secret_value().encode()):
@@ -107,10 +143,14 @@ def login(data: Credentials, request: Request, response: Response, db: DB):
         raise HTTPException(401,"로그인 정보를 확인하세요.")
     token = secrets.token_urlsafe(32)
     request.state.name = data.name
+    policy = security_policy(db)
+    idle = min(policy.idle_minutes, policy.absolute_minutes)*60
+    absolute = policy.absolute_minutes*60
+    now = time.monotonic()
     with lock:
-        queue.clear()
-        sessions[token]=(data.name,user.data["role"],now+1800,user.data.get("version",0))
-    response.set_cookie(cookie,token,httponly=True,samesite="strict",secure=os.getenv("QRM_HTTPS")=="1",max_age=1800,path="/api")
+        for key in failure_keys: failures.pop(key,None)
+        sessions[token]=(data.name,user.data["role"],now+idle,user.data.get("version",0),now+absolute,idle)
+    response.set_cookie(cookie,token,httponly=True,samesite="strict",secure=os.getenv("QRM_HTTPS")=="1",max_age=absolute,path="/api")
     return {"role":user.data["role"]}
 
 
@@ -149,6 +189,7 @@ def edit_account(name: str, data: AccountEdit, request: Request, db: DB):
         raise HTTPException(409, "다른 관리자가 변경했습니다. 목록을 다시 확인하세요.")
     changes = {"role":data.role, "enabled":data.enabled, "version":data.version+1}
     if data.password is not None:
+        validate_new_password(db, data.password.get_secret_value())
         salt = secrets.token_hex(16)
         changes.update(salt=salt,hash=hash_password(data.password.get_secret_value(),salt))
     row.data = {**previous, **changes}
@@ -193,9 +234,9 @@ async def protect(request, call_next):
     token = request.cookies.get(cookie,"")
     with lock:
         now = time.monotonic()
-        for old in [k for k,v in sessions.items() if v[2]<=now]:
+        for old in [k for k,v in sessions.items() if v[2]<=now or v[4]<=now]:
             del sessions[old]
-        name,role,_,version = sessions.get(token,("","",0,0))
+        name,role,_,version,_,_ = sessions.get(token,("","",0,0,0,0))
     if name:
         with Session(request.app.state.engine) as db:
             account = db.get(Control,"account:"+name)
@@ -214,14 +255,24 @@ async def protect(request, call_next):
         elif write and path.startswith(("collection/","offenses/","mail/","hr/")) and path!="mail/stop" and shutil.disk_usage(bootstrap().parent).free<512*1024**2:
             response = JSONResponse({"detail":"디스크 여유 공간 부족 · 작업 중단"},507)
         else:
+            if name:
+                with lock:
+                    info = sessions.get(token)
+                    if info:
+                        sessions[token] = (*info[:2], min(time.monotonic()+info[5],info[4]), *info[3:])
             response = await call_next(request)
-        protected_read = re.fullmatch(r"(?:reviews/\d+(?:/materials|/excel|/evidence/\d+)?|mail/\d+/archive/\d+|offenses/\d+(?:/subjects/\d+)?)", path)
+        protected_read = re.fullmatch(r"(?:reviews/\d+(?:/materials|/excel|/excel-settings|/evidence/\d+)?|mail/\d+/archive/\d+|offenses/\d+(?:/subjects/\d+)?|rc2/audit-export)", path)
         if write or (name and (protected_read or response.status_code == 403)):
             with Session(request.app.state.engine) as db, db.begin():
                 route = request.scope.get("route")
+                from .diagnostics import TRACE
+                target={k:str(v) for k,v in request.path_params.items() if str(v).isdigit()}
+                if getattr(request.state,"login_attempted",None):
+                    target["account"]=request.state.login_attempted
                 db.add(Audit(data={"time":datetime.now(timezone.utc).isoformat(),"actor":request.state.name or "anonymous",
+                    "client_ip":request.client.host if request.client else "", "trace_id":TRACE.get(),
                     "method":request.method,"route":getattr(route,"path","denied"),
-                    "target":{k:str(v) for k,v in request.path_params.items() if str(v).isdigit()},
+                    "target":target,
                     "status":response.status_code,**getattr(request.state,"account_change",{})}))
         response.headers["Cache-Control"]="no-store"
         return response

@@ -23,8 +23,7 @@ class Directory:
         matches = self.index.get(uid, [])
         employee = matches[0] if len(matches) == 1 and matches[0].user_name == name else None
         return {"user_name": name, "email": self.resolve(uid, name)[0] or "",
-                "department": employee.department if employee else "",
-                "position": employee.position if employee else ""}
+                "department": employee.department if employee else ""}
 
     def resolve(self, uid, name):
         matches = self.index.get(uid, [])

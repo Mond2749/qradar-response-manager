@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from ... import diagnostics as log
 from ...aql import QueryError, bounded_query, render
 from ...catalog import policy_data, rule_data
-from ...classification import excluded_by
+from ...classification import excluded_by, classify, normalize
 from ...database import DB, require
 from ...models import ExceptionCondition, Extraction, LogSource, Policy, Rule, RuleMapping
 from ...qradar import create_client
@@ -76,9 +76,9 @@ def change(data: Options, request: Request):
             raise HTTPException(403,"Mock 전용 DB입니다. 별도 검증 프로필로 실행하세요.")
         if not data.verify_ssl:
             raise HTTPException(422,"Real 환경은 TLS 인증서 검증이 필요합니다.")
-        if urlsplit(data.base_url).hostname not in os.getenv("QRM_QRADAR_HOSTS","").lower().split(","):
+        if urlsplit(data.base_url).hostname not in {h.strip().lower() for h in os.getenv("QRM_QRADAR_HOSTS","").split(",") if h.strip()}:
             raise HTTPException(403,"QRadar 허용 호스트를 먼저 설정하세요.")
-    if request.app.state.collection_lock.locked() or request.app.state.rc_busy.is_set():
+    if request.app.state.collection_lock.locked() or request.app.state.rc_busy.is_set() or request.app.state.ariel_lock.locked():
         raise HTTPException(409,"수집 작업 종료 후 연결 설정을 변경하세요.")
     previous = request.app.state.connection
     if data.base_url and data.base_url == previous.base_url:
@@ -98,7 +98,14 @@ def change(data: Options, request: Request):
     return data.public()
 
 
-def permitted_sources(db, raw, normalized, policy):
+def permitted_sources(db, raw, normalized, policy, *, allow_mock_default=False):
+    # Description-driven policies share the same classifier as production.
+    if policy.get("description_keywords"):
+        result = classify(db, normalize(raw, allow_mock_default=allow_mock_default))
+        plan = next((p for p in result.plans if p["id"] == policy["id"]), None)
+        if result.state != "분류 완료" or not plan:
+            raise QueryError(result.reason or "정책 매핑 불일치")
+        return plan["sources"]
     candidates = set(policy["source_ids"]) & set(normalized["logsource_ids"])
     if not candidates:
         return []
@@ -159,7 +166,7 @@ def run_probe(request, db, data, expected=None, approved_options=None, expected_
                            transport=getattr(request.app.state, "test_transport", None))
 
     def authorize(raw, normalized, plan):
-        return permitted_sources(db, raw, normalized, plan)
+        return permitted_sources(db, raw, normalized, plan, allow_mock_default=options.mode == "mock")
 
     limited = options.mode == "real" and data.kind == "ariel"
     lock = request.app.state.ariel_lock
@@ -217,12 +224,8 @@ def preview_ariel(data: Probe, request: Request, response: Response):
             source_ip = data.source_ip or raw.get("source_ip")
             if not isinstance(source_ip, str):
                 source_ip = None
-            event = {
-                "id": data.offense_id,
-                "start_time": normalized["start_time"],
-                "source_ip": source_ip,
-            }
-            sources = permitted_sources(db, raw, normalized, policy)
+            event = {**normalize(raw, allow_mock_default=options.mode == "mock"), "source_ip": source_ip}
+            sources = permitted_sources(db, raw, normalized, policy, allow_mock_default=options.mode == "mock")
             query, selected, user_id, start, end = render(
                 policy, event, sources, "logs", data.user_id)
             if not user_id and data.user_id:
@@ -233,7 +236,7 @@ def preview_ariel(data: Probe, request: Request, response: Response):
                 "query": query,
                 "source_ids": selected,
                 "user_id": user_id,
-                "execution_query": bounded_query(query, selected, result_limit),
+                "execution_query": bounded_query(query, selected, result_limit + 1),
                 "max_rows": result_limit,
                 "timeout_seconds": timeout_seconds,
                 "offense_signature": offense_scope_signature(raw, normalized),

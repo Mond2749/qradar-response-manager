@@ -7,10 +7,10 @@ test('백엔드 연결 및 전체 메뉴 이동', async ({ page }) => {
   await page.goto('/')
   expect(await health.json()).toEqual({ status: 'ok' })
   await expect(page.getByText('API 연결됨')).toBeVisible()
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(25)
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveCount(26)
   await expect(page.locator('nav h2')).toHaveText(['대시보드','탐지 관리','소명 관리','정책 및 템플릿','환경 설정','운영 관리'])
   for (const item of groups.flatMap(group => group.items)) {
-    await page.getByRole('link', { name: item.label, exact: true }).click()
+    await page.getByRole('navigation').getByRole('link', { name: item.label, exact: true }).click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.label)
     await expect(page.locator('nav a[aria-current="page"]')).toHaveText(item.label)
     if (item.path === '/unclassified') await expect(page.getByLabel('처리 상태',{exact:true})).toHaveValue('미분류 전체')
