@@ -1,3 +1,4 @@
+from ...aql import row_scope, VERIFIED_SCOPE, scope_matches_plan
 import asyncio
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -78,7 +79,13 @@ class MappingTest(BaseModel):
 
 @router.post("/offenses/mapping-test")
 def mapping_test(data: MappingTest, db: DB):
-    result = by_description(db, {**data.model_dump(), "rules": []}, [], test=True)
+    from ...classification import source_only_conditions
+    from ...models import ExceptionCondition
+    ignored = source_only_conditions(db.scalars(select(ExceptionCondition).filter_by(active=True)).all())
+    ids = [sid for sid in data.source_ids if sid not in ignored]
+    if not ids:
+        return {"status":"제외","reason":"명시적 제외 로그소스만 포함","service":None,"policy":None}
+    result = by_description(db, {**data.model_dump(), "source_ids":ids, "rules": []}, [], test=True)
     service = db.get(Service, result.service_id) if result.service_id else None
     return {"status": result.state, "reason": result.reason, "service": service.name if service else None,
             "policy": result.plans[0]["name"] if result.plans else None}
@@ -149,6 +156,8 @@ def summary(db, offense, people):
         "status": offense.status, "reason": offense.reason, "count": len(people),
         "user_ids": list(dict.fromkeys(p["user_id"] for p in people)),
         "email_status": combine(p["status"] for p in people), "log_count": sum(p["count"] for p in people),
+        "detected_count": sum(p["count"] for p in people),
+        "scope_comparison": [p["scope_stats"] for p in people if p.get("scope_stats")],
     }
 
 
@@ -295,7 +304,8 @@ def subject_summary(subject, offense, count, service_id=None, *, collected=False
         "last_status_changed_at": last_status_changed_at,
         "service_id": service_id or subject.config.get("service_id"),
         "user_name": subject.user_name, "email": subject.email, "status": subject.status,
-        "count": count, "policy": subject.config.get("name"), "policy_id": subject.policy_id,
+        "count": count, "detected_count": count, "scope_stats": subject.config.get("scope_stats"),
+        "policy": subject.config.get("name"), "policy_id": subject.policy_id,
         "service": subject.config.get("service"), "action": combine(subject.config.get("actions", [])),
         "explanation": subject.config.get("explanation"), "detected_at": offense.detected_at,
         "eligible": bool(subject.email and subject.status == "정상" and count and offense.status == "수집 완료"),
@@ -329,7 +339,7 @@ def offense_detail(key: int, db: DB, response: Response):
     return {
         "raw_json": offense.raw_json, "manual_policy_id": offense.manual_policy_id,
         "origin": "mock" if offense.origin == "mock" else "real" if offense.origin else None,
-        **summary(db, offense, subjects), "subjects": subjects, "logs": [row.payload for row in logs],
+        **summary(db, offense, subjects), "subjects": subjects, "logs": [{k:v for k,v in row.payload.items() if k != VERIFIED_SCOPE} for row in logs],
         "fields": list(dict.fromkeys(f for p in plans for f in p.get("fields", []))),
         "history": db.scalars(select(Decision).filter_by(offense_id=key).order_by(Decision.id.desc())).all(),
         "executions": db.scalars(select(Execution).filter_by(offense_id=key).order_by(Execution.id.desc()).limit(50)).all(),
@@ -358,13 +368,13 @@ def subject_detail(offense_id: int, key: int, db: DB):
     for row in db.scalars(select(LogRow).filter_by(subject_id=key).order_by(LogRow.sequence)):
         expected = (subject.user_id, subject.user_name)
         if (row.offense_id != offense_id or (row.user_id, row.user_name) != expected
-                or row.payload.get("offense_id", offense_id) != offense_id
-                or row.payload.get("policy_id", subject.policy_id) != subject.policy_id
-                or row.payload.get("service_id", subject.config.get("service_id")) != subject.config.get("service_id")
+                or row_scope(row.payload).get("offense_id", offense_id) != offense_id
+                or row_scope(row.payload).get("policy_id", subject.policy_id) != subject.policy_id
+                or row_scope(row.payload).get("service_id", subject.config.get("service_id")) != subject.config.get("service_id")
                 or identify(row.payload, subject.config) != expected
-                or (subject.config.get("pairs") and [row.payload.get("rule_id"), row.payload.get("logsourceid")] not in subject.config["pairs"])):
+                or (subject.config.get("pairs") and not scope_matches_plan(row.payload,subject.config))):
             raise HTTPException(409, "로그의 대상자 정보가 일치하지 않습니다.")
-        logs.append(row.payload)
+        logs.append({k:v for k,v in row.payload.items() if k != VERIFIED_SCOPE})
     executions = db.scalars(select(Execution).filter_by(offense_id=offense_id, policy_id=subject.policy_id)
                             .where(Execution.stage == "logs",
                                    (Execution.user_id == subject.user_id) | Execution.user_id.is_(None))

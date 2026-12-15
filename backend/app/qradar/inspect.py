@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from time import monotonic
 
 from .. import diagnostics as log
-from ..aql import QueryError, bounded_query, render
+from ..aql import QueryError, bounded_query, render, field_value, numeric_id, checked_id
 from .live import OFFENSES, RULES, SEARCHES, SOURCES, VERSIONS, RemoteError
 
 PATHS = {"auth": VERSIONS, "offenses": OFFENSES, "rules": RULES, "sources": SOURCES, "ariel": SEARCHES}
@@ -36,7 +36,8 @@ def normalize_offense(row):
     return {
         "offense_id": row.get("id") if type(row.get("id")) is int else None,
         "rule_ids": identifiers(row.get("rules")),
-        "logsource_ids": identifiers(row.get("log_sources")),
+        "logsource_ids": identifiers(row.get("log_sources") if row.get("log_sources") is not None else
+                                           row.get("logsource_ids") or row.get("log_source_ids")),
         "offense_source": "***" if row.get("offense_source") else None,
         "offense_type": row.get("offense_type") if type(row.get("offense_type")) is int or row.get("offense_type") == "mock_user" else None,
         "start_time": timestamp(row.get("start_time")),
@@ -59,6 +60,8 @@ def offense_scope_signature(row, normalized):
         "description": row.get("description") if isinstance(row.get("description"), str) else None,
         "source_ip": row.get("source_ip") if isinstance(row.get("source_ip"), str) else None,
         "rules": rules,
+        "offense_source_hash": hashlib.sha256(str(row.get("offense_source")).encode()).hexdigest(),
+        "last_persisted_time": row.get("last_persisted_time"),
     }
     encoded = json.dumps(scope, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(encoded.encode("utf8")).hexdigest()
@@ -78,20 +81,23 @@ def mapped_rows(rows, policy, sources, requested, report):
     mapping = {"logsource_id": "logsourceid", **policy["field_mapping"], "user_id": policy["user_id_field"],
                "user_name": policy["user_name_field"]}
     report["mapping"] = [
-        {"field": field, "column": key, "present": sum(r.get(key) is not None for r in rows)}
+        {"field": field, "column": key, "present": sum(field_value(r,key) is not None for r in rows)}
         for field, key in mapping.items()
     ]
     source = mapping["logsource_id"]
     subjects = {}
     for row in rows:
-        uid, name = row.get(mapping["user_id"]), row.get(mapping["user_name"])
-        if not isinstance(uid, str) or not uid.strip() or not isinstance(name, str) or not name.strip():
+        uid, name = checked_id(field_value(row,mapping["user_id"])), field_value(row,mapping["user_name"])
+        if not isinstance(name, str) or not name.strip():
             raise QueryError("대상자 식별 필드 누락 또는 형식 오류")
         if requested and requested != uid:
             raise QueryError("다른 대상자의 로그 혼입 · 처리 차단")
         if subjects.setdefault(uid, name) != name:
             raise QueryError("동일 사용자 ID의 이름 충돌 · 처리 차단")
-        if str(row.get(source)) not in {str(i) for i in sources}:
+        native = field_value(row,"logsourceid")
+        alias = field_value(row,source)
+        sid = numeric_id(alias if alias is not None else native)
+        if sid not in sources or (native is not None and numeric_id(native) != sid):
             raise QueryError("로그소스 매핑 누락 또는 범위 불일치")
     report["subjects"] = len(subjects)
 
@@ -107,8 +113,8 @@ async def policy_search(client, options, policy, probe, authorize, expected=None
         raise QueryError("Offense 발생 시간을 확인하세요.")
     if policy["minutes"] > options.max_minutes:
         raise QueryError("정책 조회 기간이 연동 설정 한도를 초과합니다.")
-    event = {"id": probe.offense_id, "start_time": normalized["start_time"],
-             "source_ip": probe.source_ip or raw.get("source_ip")}
+    from ..classification import normalize
+    event = {**normalize(raw, allow_mock_default=options.mode == "mock"), "source_ip": probe.source_ip or raw.get("source_ip")}
     sources = authorize(raw, normalized, policy)
     if not sources:
         raise QueryError("Offense와 정책의 로그소스가 일치하지 않습니다.")
@@ -121,7 +127,7 @@ async def policy_search(client, options, policy, probe, authorize, expected=None
         "query": query,
         "source_ids": selected,
         "user_id": uid,
-        "execution_query": bounded_query(query, selected, result_limit),
+        "execution_query": bounded_query(query, selected, result_limit + 1),
         "max_rows": result_limit,
         "timeout_seconds": timeout_seconds,
         "offense_signature": offense_scope_signature(raw, normalized),

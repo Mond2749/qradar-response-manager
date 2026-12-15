@@ -1,6 +1,6 @@
 FROM eclipse-temurin:21-jdk-jammy AS java
 FROM qrm-vdi-api:0.1.0-diag AS deps
-FROM qrm-postgres:1.0.0-rc.1 AS pgtools
+FROM qrm-postgres:1.0.0-rc.2-hotfix.9 AS pgtools
 RUN set -eu; mkdir -p /opt/pgdump/lib; cp /usr/lib/postgresql/*/bin/pg_dump /opt/pgdump/; \
     ldd /opt/pgdump/pg_dump | awk '/=> \// && $1 !~ /^lib(c|m|resolv)\.so/ {print $3}' | xargs -r cp -L -t /opt/pgdump/lib/
 FROM python:3.14.11-slim

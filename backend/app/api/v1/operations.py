@@ -235,6 +235,8 @@ def scheduler(app,stop):
         try:
             if app.state.rc_busy.is_set() or app.state.collection_lock.locked():
                 continue
+            from .catalog_sync import tick
+            tick(app)
             with Session(app.state.engine) as db:
                 cfg=state(db).data
                 due = not cfg.get("next") or datetime.fromisoformat(cfg["next"])<=datetime.now(UTC)
@@ -428,7 +430,7 @@ def simulate(key:int,db:DB,request:Request):
     from ...materials import build, bindings
     from ...classification import classify
     from ...summary import local_summary
-    from ...aql import QueryError
+    from ...aql import QueryError, row_scope, scope_matches_plan
     from ...collection import identify
     from .templates import subject_data
     offense=require(db,Offense,key)
@@ -443,7 +445,7 @@ def simulate(key:int,db:DB,request:Request):
             item=subject_data(db,root.id,review=True,directory=directory)
             rows=[r.payload for r in item[3]]
             if any(identify(r,plan)!=(root.user_id,root.user_name) or
-                   [r["rule_id"],r["logsourceid"]] not in plan["pairs"] for r in rows):
+                   not scope_matches_plan(r,plan) for r in rows):
                 raise HTTPException(409,"정책과 보존 원본의 범위가 다릅니다.")
             simulated=SimpleNamespace(id=root.id,config=plan,policy_id=root.policy_id,offense_id=key,
                                       user_id=root.user_id,user_name=root.user_name)

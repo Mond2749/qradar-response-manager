@@ -92,7 +92,7 @@ test('Excel 미리보기와 사용자 지정 열 적용', async ({ page }) => {
 
 test('로그소스와 AQL 미리보기, 통합 시연 및 예외 처리', async ({ page }) => {
   await page.goto('/sources')
-  await expect(page.getByText('캔디탑스 고객조회')).toBeVisible()
+  await expect(page.getByText('가상포털 고객조회')).toBeVisible()
   await page.getByLabel('시스템 필터').selectOption('null')
   await expect(page.getByText('가상 미분류 소스')).toBeVisible()
   await page.goto('/policies')

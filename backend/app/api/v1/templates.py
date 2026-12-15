@@ -1,3 +1,4 @@
+from ...aql import row_scope, VERIFIED_SCOPE, scope_matches_plan
 import html
 import json
 import re
@@ -26,7 +27,7 @@ KINDS = {"mail", "summary", "excel"}
 BUILTIN_VARIABLES = {
     "case_id", "offense_id", "detected_at", "user_id", "user_name", "email", "policy",
     "service", "explanation", "progress", "response_text", "review_comment",
-    "count", "summary", "department", "position", "deadline",
+    "count", "summary", "department", "deadline",
 }
 VARIABLE = re.compile(r"\{\{\s*([A-Za-z][\w .-]{0,103}?)\s*\}\}")
 FIELD = re.compile(r"^[\w][\w .-]{0,99}$")
@@ -44,6 +45,13 @@ class TemplateColumn(BaseModel):
     format: Literal["auto", "text", "number", "kst"] = "auto"
     label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     variable: str = Field(min_length=1, max_length=120)
+
+    @field_validator("label")
+    @classmethod
+    def valid_label(cls, value):
+        if position_field(value):
+            raise ValueError("직급 열은 지원하지 않습니다.")
+        return value
 
     @field_validator("variable")
     @classmethod
@@ -117,15 +125,26 @@ class SafeHTML(HTMLParser):
         return "".join(self.output)
 
 
+def position_field(value):
+    return str(value).removeprefix("log.").strip().casefold() in {"position", "직급"}
+
+
+def position_columns(columns):
+    filtered = [c for c in columns if not position_field(c["variable"]) and not position_field(c["label"])]
+    # Legacy title-only layouts must not silently widen to every raw log field.
+    return filtered if filtered or not columns else [{"label":"사용자 ID","variable":"user_id","width":20,"format":"text"}]
+
+
+
 def valid_variable(value):
-    return value in BUILTIN_VARIABLES or (
+    return not position_field(value) and (value in BUILTIN_VARIABLES or (
         value.startswith("log.") and bool(FIELD.fullmatch(value[4:]))
-    )
+    ))
 
 
 def check_variables(value):
     for match in VARIABLE.finditer(value):
-        if not valid_variable(match.group(1)):
+        if not valid_variable(match.group(1)) and not position_field(match.group(1)):
             raise HTTPException(422, f"지원하지 않는 템플릿 변수입니다: {match.group(1)}")
     remainder = VARIABLE.sub("", value)
     if "{{" in remainder or "}}" in remainder:
@@ -212,6 +231,7 @@ def add_revision(db, template):
 def public_template(template):
     return {
         **snapshot(template),
+        "columns": position_columns(template.columns),
         "id": template.id,
         "created_at": template.created_at,
         "updated_at": template.updated_at,
@@ -231,13 +251,16 @@ def default_template(kind, fields=()):
     elif kind=="summary":
         template.body_template = "{{count}}건"
     else:
-        template.columns = [{"label":key,"variable":"log."+key,"width":22} for key in sorted(fields)]
+        template.columns = ([{"label":"발생일시","variable":"log.devicetime","format":"kst","width":24}]
+                            if "devicetime" in fields else
+                            [{"label":"탐지정책","variable":"policy","width":28}] if fields else [])
     return template
 
 
 def sample_workbook():
     row = SimpleNamespace(offense_id=1, payload={"user_id":"demo-01","event_time":"2026-12-01 09:00","action":"가상 조회"})
     sheet = default_template("excel", row.payload)
+    sheet.columns = [{"label":key,"variable":"log."+key,"width":22} for key in row.payload]
     return sheet, excel_rows(sheet,[row],{},row.payload)
 
 
@@ -261,7 +284,7 @@ def show_default(kind:str):
     values = {key:"" for key in BUILTIN_VARIABLES}
     values.update(user_name="가상 대상자",user_id="demo-01",service="가상 시스템",policy="가상 정책",count=2)
     return {**snapshot(row), "id":row.id, **example,
-            "preview":report(values,row.body_template,[{"탐지 건수":2}],row.options) if kind=="mail" else ""}
+            "preview":report(values,row.body_template,[{"탐지일":"2026-12-01","탐지정책":values["policy"],"탐지건수":2}],row.options) if kind=="mail" else ""}
 
 
 @router.post("/sample/{kind}/preview")
@@ -274,7 +297,7 @@ def sample(kind: str, data: TemplateInput, db: DB):
     for match in VARIABLE.finditer(data.body_template + " " + data.subject_template):
         values.setdefault(match.group(1), "예시")
     body = render(template["body_template"], values, escape_values=True)
-    return {"html": report(values, body, [{"탐지 건수": 1}], template["options"]) if kind == "mail" else body,
+    return {"html": report(values, body, [{"탐지일":"2026-12-01","탐지정책":values["policy"],"탐지건수":1}], template["options"]) if kind == "mail" else body,
             "subject": render(data.subject_template, values),
             "headers": [c.label for c in data.columns]}
 
@@ -287,7 +310,7 @@ def available_fields(db: DB, policy_id: int | None = None, service_id: int | Non
         query = query.where(Subject.policy_id == policy_id)
     if service_id:
         query = query.where(Subject.config["service_id"].as_integer() == service_id)
-    return sorted({field for payload, _ in db.execute(query.limit(1000)) for field in payload if FIELD.fullmatch(field)})
+    return sorted({field for payload, _ in db.execute(query.limit(1000)) for field in payload if field != VERIFIED_SCOPE and not position_field(field) and FIELD.fullmatch(field)})
 
 
 @router.get("/{kind}")
@@ -339,7 +362,7 @@ def duplicate_template(kind: str, key: int, db: DB):
         subject_template=source.subject_template,
         body_template=source.body_template,
         options=source.options,
-        columns=json.loads(json.dumps(source.columns)),
+        columns=json.loads(json.dumps(position_columns(source.columns))),
         active=False,
         version=1,
     )
@@ -378,12 +401,12 @@ def template_versions(kind: str, key: int, db: DB):
 def render(template, values, *, escape_values=False):
     check_variables(template)
     variables = {match.group(1) for match in VARIABLE.finditer(template)}
-    missing = sorted(variables - values.keys())
+    missing = sorted(k for k in variables - values.keys() if not position_field(k))
     if missing:
         raise HTTPException(422, "대상자 자료에 템플릿 변수가 없습니다: " + ", ".join(missing))
 
     def replace(match):
-        value = values[match.group(1)]
+        value = "" if position_field(match.group(1)) else values[match.group(1)]
         if value is None:
             text = ""
         elif isinstance(value, (dict, list)):
@@ -393,6 +416,24 @@ def render(template, values, *, escape_values=False):
         return html.escape(text, quote=True) if escape_values else text
 
     return VARIABLE.sub(replace, template)
+
+
+def raw_department(inputs):
+    """Resolve department from the policy's explicitly mapped, validated rows."""
+    from ...aql import field_value
+    fields = set()
+    candidates = set()
+    for subject, rows in inputs:
+        field = subject.config.get("field_mapping", {}).get("department")
+        if not field or field == VERIFIED_SCOPE:
+            continue
+        fields.add(field)
+        for row in rows:
+            value = field_value(row.payload, field)
+            if isinstance(value, str) and value.strip() and len(value.strip()) <= 254:
+                candidates.add(value.strip())
+    return {"fields": sorted(fields), "candidates": sorted(candidates),
+            "conflict": len(candidates) > 1}
 
 
 def subject_data(db, subject_id, *, review=False, directory=None):
@@ -407,20 +448,20 @@ def subject_data(db, subject_id, *, review=False, directory=None):
     if not rows:
         raise HTTPException(409, "대상자 전용 로그가 없어 소명자료를 만들 수 없습니다.")
     expected = (subject.user_id, subject.user_name)
-    allowed_fields = {key for row in rows for key in row.payload if FIELD.fullmatch(key)}
+    allowed_fields = {key for row in rows for key in row.payload if key != VERIFIED_SCOPE and not position_field(key) and FIELD.fullmatch(key)}
     for row in rows:
         try:
             identity = identify(row.payload, subject.config)
         except (KeyError, TypeError):
             identity = None
-        if (row.offense_id != offense.id or row.payload.get("offense_id", offense.id) != offense.id
+        if (row.offense_id != offense.id or row_scope(row.payload).get("offense_id", offense.id) != offense.id
                 or (row.user_id, row.user_name) != expected or identity != expected):
             raise HTTPException(409, "대상자와 원본 로그의 연결이 일치하지 않습니다.")
-        if (row.payload.get("policy_id",subject.policy_id) != subject.policy_id
-                or row.payload.get("service_id",subject.config.get("service_id")) != subject.config.get("service_id")):
+        if (row_scope(row.payload).get("policy_id",subject.policy_id) != subject.policy_id
+                or row_scope(row.payload).get("service_id",subject.config.get("service_id")) != subject.config.get("service_id")):
             raise HTTPException(409, "원본 시스템 또는 정책이 소명 건과 다릅니다.")
         pairs = subject.config.get("pairs", [])
-        if pairs and [row.payload.get("rule_id"), row.payload.get("logsourceid")] not in pairs:
+        if pairs and not scope_matches_plan(row.payload,subject.config):
             raise HTTPException(409, "원본 로그의 정책 매핑이 대상자 소명 건과 다릅니다.")
     policy = db.get(Policy, subject.policy_id)
     service_name = subject.config.get("service", "")
@@ -440,6 +481,11 @@ def subject_data(db, subject_id, *, review=False, directory=None):
         "count": len(rows),
     }
     values.update((directory or Directory(db)).profile(subject.user_id, subject.user_name))
+    dept = raw_department([(subject, rows)])
+    if len(dept["candidates"]) == 1:
+        values["department"] = dept["candidates"][0]
+    elif dept["conflict"]:
+        values["department"] = ""
     values["deadline"] = ""
     dynamic = set()
     for field in allowed_fields:
@@ -471,7 +517,12 @@ def resolve_template(db, kind, service_id, policy_id, *, fields=()):
         return default_template(kind, fields)
     if sum(priority(row) == priority(matches[0]) for row in matches) > 1:
         raise HTTPException(409, f"{kind} 템플릿 매핑이 충돌합니다.")
-    return matches[0]
+    selected = matches[0]
+    if kind == "excel":
+        data = snapshot(selected)
+        columns = position_columns(data["columns"])
+        return SimpleNamespace(id=selected.id, **{**data, "columns":columns})
+    return selected
 
 
 def safe_cell(value):
@@ -491,6 +542,8 @@ def safe_cell(value):
 
 def kst(value):
     try:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{13}", value):
+            value = int(value)
         stamp = (datetime.fromtimestamp(value / 1000, timezone.utc) if type(value) in (int, float)
                  else datetime.fromisoformat(str(value).replace("Z", "+00:00")))
         if not stamp.tzinfo:

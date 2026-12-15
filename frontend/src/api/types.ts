@@ -85,6 +85,7 @@ export interface ProgressRecord {
   exclusion_reason: string
 }
 export interface Subject extends Employee {
+  scope_stats?: Omit<ScopeCounts, 'offense_id'>
   progress: Progress
   review_id?: number
   managed?: boolean
@@ -224,4 +225,56 @@ export interface CollectionStatus {
 }
 export interface Condition {
   id: number; rule_id?: number; rule_name?: string; source_id?: number; keyword?: string; reason: string; active: boolean
+}
+
+export interface ExcelSettings {
+  policy_id:number
+  template_id?:number|null
+  version:number
+  fields:string[]
+  columns:TemplateColumn[]
+  override?:boolean
+  inherited?:boolean
+}
+export interface SecurityPolicy {
+  min_password_length:number
+  require_complexity:boolean
+  idle_minutes:number
+  absolute_minutes:number
+  login_attempts:number
+  lockout_minutes:number
+  ntp_expected:string
+  https_cookie:boolean
+  password_storage:string
+}
+export interface CatalogStatus {
+  enabled:boolean
+  minutes:number
+  sources:boolean
+  rules:boolean
+  source_match:boolean
+  connection_ready:boolean
+  next_at?:string
+  runs:Array<{kind:string;status:string;at:string;actor:string;added?:number;added_ids?:number[]
+    name_difference_count?:number;name_differences?:Array<{id:number;local_name:string;remote_name:string}>
+    not_returned_count?:number;not_returned_ids?:number[]}>
+}
+export interface ScopePreview {
+  preview_id:string
+  offense_id:number
+  source_ids:number[]
+  start:string
+  end:string
+  expires_seconds:number
+  query?:string
+  policy_aql?:string
+  policy?:string
+  old_count?:number
+  note?:string
+}
+export interface ScopeCounts {
+  offense_id:number
+  policy_count:number
+  offense_count:number
+  old_count?:number
 }

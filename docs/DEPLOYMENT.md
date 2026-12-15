@@ -1,4 +1,10 @@
-# Rocky Linux 9.x · v1.0.0-rc.1 검증 절차
+# 배포 및 검증 절차
+
+## Windows Portable v1.0.0-rc.2-hotfix.9
+
+원본 프로젝트에서 버전과 의존성 캐시를 확인한다. 준비된 오프라인 런타임 경로를 QRM_PACKAGE_RUNTIME에, 새 출력 경로를 QRM_RC_BUILD에 지정한다. `npm.cmd run build --prefix frontend`, `python deploy/check_version.py`, `python deploy/release.py --rc-portable` 순으로 실행한다. 패키지는 windows 하위에 생성한다. portable.example.json에서 초기 portable.json을 만들며 현장 설정은 포함하지 않는다.
+
+SHA256SUMS.txt 대조 후 빈 디렉터리에 풀고 `preflight.bat -Mock`, `start.bat -Mock`으로 시작한다. 포트 충돌은 기동 전 추출본의 portable.json에서 해결한다. 종료는 `stop.bat -Mock`이다. 백업·재승인 절차는 HANDOVER.md를 확인한다. 아래 Linux 절차는 이전 판 기록이며 이번에 Linux 이미지를 생성하지 않았다.
 
 대상은 전용 linux/amd64 서버다. 재현 시험은 Windows Docker Desktop의 Linux 엔진에서 수행했다. Rocky 자체, SELinux 정책, 외부 DNS, NTP, 사내 CA와 방화벽은 미검증이다.
 

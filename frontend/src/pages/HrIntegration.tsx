@@ -97,7 +97,7 @@ export function HrIntegration() {
         field_mapping: {
           user_id: String(form.get('mapping_user_id') ?? currentSettings.field_mapping.user_id ?? ''),
           user_name: String(form.get('mapping_user_name') ?? currentSettings.field_mapping.user_name ?? ''),
-          ...Object.fromEntries(['department','position'].map(k=>[k,String(form.get('mapping_'+k) ?? currentSettings.field_mapping[k] ?? '')]).filter(([,v])=>v)),
+          ...Object.fromEntries(['department'].map(k=>[k,String(form.get('mapping_'+k) ?? currentSettings.field_mapping[k] ?? '')]).filter(([,v])=>v)),
           email: String(form.get('mapping_email') ?? currentSettings.field_mapping.email ?? ''),
         },
       })
@@ -163,7 +163,7 @@ export function HrIntegration() {
             {([
               ['user_id', '사용자 ID'],
               ['user_name', '사용자 이름'],
-              ['department','부서'], ['position','직급'], ['email', '이메일'],
+              ['department','부서'], ['email', '이메일'],
             ] as const).map(([field, label]) => <label key={field}>{label}
               <select name={`mapping_${field}`} defaultValue={settings.field_mapping[field] || ''}>
                 <option value="">컬럼 선택</option>

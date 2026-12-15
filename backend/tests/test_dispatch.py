@@ -24,6 +24,8 @@ async def prepare(api):
                   "MIN(marker) AS first_value, MAX(marker) AS last_value FROM events WHERE INOFFENSE({{offense_id}}) "
                   "GROUP BY user_id " + WINDOW)
     assert (await api.put(f"policies/{pid}", json=config)).is_success
+    assert (await api.post("templates/excel", json={"name":"격리 검증용", "columns":[
+        {"label":"marker","variable":"log.marker"}, {"label":"rule_id","variable":"log.rule_id"}]})).is_success
     await api.post("offenses/collect?extended=true")
     rows = (await api.get("reviews")).json()
     a,b = [next(r for r in rows if r["offenses"] == [7001] and r["user_id"] == uid) for uid in ("demo-a","demo-b")]
@@ -148,6 +150,8 @@ async def test_dynamic_returned_rows():
 
 
 async def test_same_user_multiple_policies(api):
+    assert (await api.post("templates/excel", json={"name":"격리 검증용", "columns":[
+        {"label":"marker","variable":"log.marker"}, {"label":"rule_id","variable":"log.rule_id"}]})).is_success
     await api.post("offenses/collect?extended=true")
     rows = [r for r in (await api.get("reviews")).json() if r["offenses"] == [8006]]
     assert len(rows) == 2 and rows[0]["user_id"] == rows[1]["user_id"] and rows[0]["policy"] != rows[1]["policy"]
@@ -165,7 +169,7 @@ async def test_same_user_multiple_policies(api):
     assert set(rules) == {4101,4102}
 
 
-@pytest.mark.parametrize("outcome", ["부분", "중단", "거절"])
+@pytest.mark.parametrize("outcome", ["부분", "중단", "거절", "시간초과"])
 async def test_transport(monkeypatch, outcome):
     class Relay:
         def ehlo_or_helo_if_needed(self): pass
@@ -173,6 +177,8 @@ async def test_transport(monkeypatch, outcome):
         def mail(self, sender): return 250, b""
         def rcpt(self, value): return (550 if outcome == "거절" or value.startswith("cc") else 250), b""
         def data(self, content):
+            if outcome == "시간초과":
+                raise TimeoutError
             if outcome == "중단":
                 raise OSError
             assert outcome != "거절"
@@ -180,7 +186,7 @@ async def test_transport(monkeypatch, outcome):
     monkeypatch.setattr(smtp.smtplib, "SMTP", lambda *args, **kwargs:Relay())
     result = smtp.deliver(smtp.Settings(**SERVER,sender="robot@example.invalid"),
                           {"recipient":"a@example.invalid","cc":"cc@example.invalid","subject":"합성","html":"합성"})
-    assert result["state"] == {"부분":"부분 수락","중단":"결과 불명확","거절":"실패"}[outcome]
+    assert result["state"] == {"부분":"부분 수락","중단":"결과 불명확","거절":"실패","시간초과":"결과 불명확"}[outcome]
 
 
 async def test_change_and_reapprove(api, monkeypatch):

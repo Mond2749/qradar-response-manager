@@ -7,7 +7,7 @@ import {Table} from '../components/Table'
 import {usePolicyOptions} from '../components/PolicyOptions'
 import {PageTitle} from '../components/Layout'
 
-type AuditRow={time:string;actor:string;method:string;route:string;target?:Record<string,string>;status:number}
+type AuditRow={time:string;client_ip?:string;trace_id?:string;actor:string;method:string;route:string;target?:Record<string,string>;status:number}
 type Job={offense_id:number;status:string;reason:string;trace_id:string;stages:Record<string,string>}
 type State={metrics:string;schedule:{enabled:boolean; minutes:number; window:number; retries:number; overlap:number; jdbc_minutes:number;policies:number[];result?:string;next?:string;last?:string;counts?:object;jdbc_result?:string}
   disk:number;qr:string;smtp:boolean;jdbc:boolean;db:string;backups:{file:string;size:number}[];audit:AuditRow[];jobs:Job[];errors:{time:string;module:string;message:string;trace:string}[];versions:{policy:string;count:number}[]}
@@ -85,9 +85,9 @@ export function Operations({path,title}:{path:string;title:string}){
     <Feedback error={error}/>
     <section className="panel p-4">
       <h2>최근 변경·상세 조회·권한 거부 · 최대 50건</h2>
-      <Table columns={['시각 (KST)','작업자','요청','경로','대상','HTTP 결과']}>
+      <Table columns={['시각 (KST)','작업자','접속 IP','Trace ID','요청','경로','대상','HTTP 결과']}>
         {data?.audit.map((row,index)=><tr key={index}>
-          <td>{kst(row.time)}</td><td>{row.actor}</td><td>{row.method}</td><td>{row.route}</td>
+          <td>{kst(row.time)}</td><td>{row.actor}</td><td>{row.client_ip||'—'}</td><td>{row.trace_id||'—'}</td><td>{row.method}</td><td>{row.route}</td>
           <td>{Object.entries(row.target??{}).map(([key,value])=>key+' '+value).join(', ')||'—'}</td>
           <td>{row.status}</td>
         </tr>)}

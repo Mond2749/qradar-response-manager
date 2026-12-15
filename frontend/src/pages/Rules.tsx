@@ -37,7 +37,7 @@ export function Rules() {
       <button className="btn" onClick={() => action.run(async () => {
         const result = await request<{added:number}>('/sync/rules', 'POST')
         return `신규 룰 ${result.added}건을 추가했습니다.`
-      })}>Mock 동기화</button>
+      })}>QRadar 목록 동기화</button>
       <button className="btn primary" onClick={() => { action.clear(); setCurrent(undefined); setAdding(true) }}><Plus size={16}/>룰 등록</button></div>
     </PageTitle>
     <Feedback error={rules.error || services.error || policies.error || (!adding ? action.error : '')} notice={action.notice}/>

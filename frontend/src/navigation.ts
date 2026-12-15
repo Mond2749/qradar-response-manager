@@ -44,6 +44,7 @@ export const groups: {title:string; items:MenuItem[]}[] = [
     {label:'Excel 템플릿',path:'/templates/excel',icon:FileSpreadsheet},
   ]},
   {title:'환경 설정',items:[
+    {label:'연동·보안 관리',path:'/rc2-tools',icon:ShieldCheck},
     {label:'QRadar 연결',path:'/integrations',icon:Plug},
     {label:'시스템 관리',path:'/services',icon:Blocks},
     {label:'사용자 정보',path:'/employees',icon:Users},
@@ -64,6 +65,7 @@ export const groups: {title:string; items:MenuItem[]}[] = [
 
 // 이전 즐겨찾기와 화면 내 바로가기도 유지한다.
 export const secondary = [
+  {label:'정책별 Excel 열',path:'/excel-settings',icon:FileSpreadsheet,parent:'/templates/excel'},
   ...stages.map(item=>({...item,parent:'/reviews'})),
   {label:'전체 · 상세 검색',path:'/reviews/all',stage:'전체',icon:ClipboardCheck,parent:'/reviews'},
   {label:'전송 확인 필요',path:'/reviews/uncertain',stage:'전송 확인 필요',icon:CircleHelp,parent:'/reviews'},

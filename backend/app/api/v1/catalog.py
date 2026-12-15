@@ -56,13 +56,23 @@ def delete_service(key: int, db: DB):
 def validate_query(db, data):
     from ...aql import render, QueryError
     sources = data.source_ids or list(db.scalars(select(LogSource.id).filter_by(service_id=data.service_id)))
-    event = {"id":1, "start_time":"2000-01-01T00:00:00Z", "source_ip":"192.0.2.1"}
+    # A synthetic event checks query syntax only. Actual offense rules and
+    # identity are still independently validated during collection.
+    event = {"id":1, "start_time":"2000-01-01T00:00:00Z", "source_ip":"192.0.2.1",
+             "offense_source":"demo", "rules":[{"id":rid, "source_id":None} for rid in (data.rule_ids or [])]}
+    config = data.model_dump()
+    if config["aggregation"].get("period_mode") == "day_kst":
+        from ...aql import batch_options
+        try:
+            config["minutes"] = 1440 + batch_options(config["aggregation"])[1]
+        except QueryError as exc:
+            raise HTTPException(422,str(exc)) from None
     for stage, query in (("identity", data.identity_aql if data.identity_mode=="custom" else None),
                          ("logs", data.aql), ("summary", data.summary_aql)):
         if not query and not (stage=="identity" and data.identity_mode=="custom"):
             continue
         try:
-            render(data.model_dump(),event,sources or [1],stage,"demo")
+            render(config,event,sources or [1],stage,"demo")
         except (QueryError, ValueError, KeyError) as exc:
             raise HTTPException(422, f"{stage} AQL 검증 실패 · {exc}") from None
 
@@ -168,4 +178,17 @@ def edit_rule(key: int, data: RuleInput, db: DB):
     for name, value in data.model_dump().items():
         setattr(row, name, value)
     refresh_keywords(db)
+    return {"id": key}
+
+
+@router.delete("/rules/{key}")
+def delete_rule(key: int, db: DB):
+    from ...models import ExceptionCondition
+    row = require(db, Rule, key)
+    if (db.scalar(select(RuleMapping.policy_id).filter_by(rule_id=key)) is not None
+            or db.scalar(select(ExceptionCondition.id).filter_by(rule_id=key)) is not None
+            or any(o.rule_id == key or any(r.get("id") == key for r in (o.event or {}).get("rules", []))
+                   for o in db.scalars(select(Offense)))):
+        raise HTTPException(409, "룰 매핑·예외·탐지 이력이 존재합니다. 비활성화를 사용하세요.")
+    db.delete(row)
     return {"id": key}

@@ -28,13 +28,13 @@ async def test_three_policies_and_conflicts(api, application):
         return (await api.post("offenses/mapping-test", json={"source_ids": ids, "description": text})).json()
 
     for key, name in enumerate(["고객조회 과다", "고객 다운로드 과다", "비업시간 고객조회"], 9101):
-        assert await match(name) == {"status": "분류 완료", "service": "캔디탑스", "policy": name, "reason": ""}
+        assert await match(name) == {"status": "분류 완료", "service": "가상포털", "policy": name, "reason": ""}
         application.state.qradar.scenario = {
             "id": key, "description": name, "start_time": datetime.now(timezone.utc).isoformat(),
             "log_sources": [{"id": 1}, {"id": 2}], "rules": [{"id": 9191, "source_id": 1}], "action": "가상",
         }
         report = await preview(api, key)
-        assert report["offenses"][0]["mapping"] == f"캔디탑스 / {name}"
+        assert report["offenses"][0]["mapping"] == f"가상포털 / {name}"
         assert (await confirm(api, report, key))["counts"]["success"] == 1
         detail = (await api.get(f"offenses/{key}")).json()
         assert detail["policy"] == name and detail["count"] == 1

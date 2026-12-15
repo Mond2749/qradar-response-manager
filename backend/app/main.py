@@ -44,10 +44,19 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.hr_driver_root = hr.driver_root(settings)
     # 수집/소명/기존 Mock 테스트 경로에는 Real 클라이언트를 주입하지 않는다.
     app.state.qradar = create_client("mock", demo=True)
-    app.state.connection = Options.from_env(settings)
+    try:
+        app.state.connection = Options.from_env(settings)
+        if app.state.connection.ca_pem:
+            app.state.connection.ssl_context()
+    except (ValueError, OSError) as exc:
+        # 설정 오류 시 기존 모드를 유지하고 관리자 재설정 전까지 외부 연결을 차단한다.
+        app.state.connection = Options(mode=settings.qradar_mode)
+        app.state.last_checks["API 인증"] = "연동 설정 또는 CA 파일 확인 필요"
+        diagnostics.event("qradar_api", "CONFIG", "ERROR", exc=exc)
     app.state.ariel_lock = Lock()
     app.state.aql_preview_lock = Lock()
     app.state.aql_previews = {}
+    app.state.rc2_previews = {}
     app.state.collection_lock = Lock()
     app.state.engine = engine_for(settings)
     register_handlers(app)

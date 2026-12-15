@@ -46,7 +46,7 @@ async def test_settings_modes_ssl_and_secrets(api, application, caplog):
     assert Options().ssl_context().verify_mode == ssl.CERT_REQUIRED
     assert Options(verify_ssl=False).ssl_context() is False
     for bad in [{"base_url": "http://example.invalid"}, {"base_url": "https://a@b.invalid"},
-                {"token": SECRET + "\r\n"}, {"ca_pem": "invalid"}, {"max_rows": 101}, {"max_minutes": 1441}]:
+                {"token": SECRET + "\r\n"}, {"ca_pem": "invalid"}, {"max_rows": 101}, {"max_minutes": 2881}]:
         response = await api.put(PATH + "settings", json={**REAL, **bad})
         assert response.status_code == 422 and SECRET not in response.text
     assert (await configure(api, version=""))["has_token"]
@@ -164,7 +164,7 @@ async def test_policy_search(api, application, engine, case, caplog):
             assert req.method == "POST"
             query = req.url.params["query_expression"]
             search_queries.append(query)
-            assert " LIMIT 2 START " in query and " STOP " in query
+            assert " LIMIT 3 START " in query and " STOP " in query
             assert ("'private-demo'" if by_user else "INOFFENSE(9234)") in query
             return httpx.Response(201,json={"search_id":"own-1"})
         if path.endswith("/results"):
@@ -183,7 +183,7 @@ async def test_policy_search(api, application, engine, case, caplog):
             await asyncio.sleep(3)
         if case=="error":
             return httpx.Response(403,text=SECRET)
-        return httpx.Response(200,json={"status":"WAIT" if case=="user" and len(calls)==3 else "COMPLETED"})
+        return httpx.Response(200,json={"status":"WAIT" if case=="user" and len(calls)==3 else "COMPLETED","record_count":2 if case=="mixed" else 1})
     application.state.test_transport = httpx.MockTransport(handle)
     direct = await api.post(PATH + "probe", json=dict(
         mode="real", kind="ariel", offense_id=9234, policy_id=pid,
@@ -202,7 +202,7 @@ async def test_policy_search(api, application, engine, case, caplog):
     assert preview_response.headers["cache-control"] == "no-store"
     assert preview["max_rows"] == 2 and preview["timeout_seconds"] == min(
         1 if case == "timeout" else 15, 10)
-    assert " LIMIT 2 START " in preview["query"] and "logsourceid IN (1)" in preview["query"]
+    assert " LIMIT 3 START " in preview["query"] and "logsourceid IN (1)" in preview["query"]
     assert ("'private-demo'" if by_user else "INOFFENSE(9234)") in preview["query"]
     assert not any(path == "/api/ariel/searches" for _, path in calls)
     response = await api.post(PATH + "ariel/confirm", json={"preview_id": preview["preview_id"]})

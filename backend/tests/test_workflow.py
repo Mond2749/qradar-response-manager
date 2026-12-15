@@ -124,7 +124,7 @@ async def test_roster_preview_and_validation(api):
 async def test_ariel(api):
     assert (await api.get("mock/siem/offenses?simulate_error=true")).status_code == 503
     assert (await api.get("mock/siem/offenses/7001")).json()["rule_id"] == 3101
-    assert (await api.get("mock/analytics/rules/3101")).json()["name"].startswith("CandyTops")
+    assert (await api.get("mock/analytics/rules/3101")).json()["name"].startswith("DemoPortal")
     for offense in (7001, 7004, 7005):
         start = await api.post("mock/ariel/searches", json={"offense_id": offense})
         url = "mock/ariel/searches/" + start.json()["search_id"]
@@ -145,10 +145,10 @@ async def test_integrated_classification(api, engine):
     assert (await api.post("offenses/collect?extended=true")).json()["added"] == 0
     rows = {o["id"]: o for o in (await api.get("offenses")).json()}
     assert not {8013, 8014}.intersection(rows)
-    assert rows[8001]["service"] == "캔디탑스" and rows[8001]["action"] == "고객조회"
+    assert rows[8001]["service"] == "가상포털" and rows[8001]["action"] == "고객조회"
     assert rows[8002]["policy"] != rows[8001]["policy"]
     assert rows[8003]["action"] == "다운로드"
-    assert rows[8004]["service"] == "캔디모바일"
+    assert rows[8004]["service"] == "가상모바일"
     assert rows[8005]["status"] == "수집 완료"
     assert rows[8007]["source_ids"] == [1, 5] and rows[8007]["count"] == 2
     assert rows[8008]["status"] == rows[8012]["status"] == rows[8016]["status"] == "미분류"
