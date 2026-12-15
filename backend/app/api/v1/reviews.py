@@ -6,15 +6,15 @@ from datetime import timedelta, date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from ...database import DB, require
 from ...models import Offense, Subject, Control
 from ...roster import Directory
 from .progress import KST, Change, Target, update_progress, current_actor
-from .templates import SafeHTML, check_variables, subject_data, workbook_response
-from ...materials import bindings, build, version_label, summary_rows
+from .templates import SafeHTML, check_variables, subject_data, workbook_response, raw_department, TemplateColumn, default_template, FIELD
+from ...materials import bindings, build, version_label, summaries_for
 
 router = APIRouter(prefix="/reviews", tags=["소명 검토"])
 
@@ -65,7 +65,14 @@ def record(row, action, **changes):
 def checked(db, root, directory):
     group = members(db, root)
     inputs = [subject_data(db, row.id, review=True, directory=directory) for row in group]
-    profile = {**directory.profile(root.user_id, root.user_name), **root.review.get("profile", {})}
+    profile = directory.profile(root.user_id, root.user_name)
+    dept = raw_department([(s, rows) for s, _, _, rows, _, _ in inputs])
+    if len(dept["candidates"]) == 1:
+        profile["department"] = dept["candidates"][0]
+    elif dept["conflict"]:
+        profile["department"] = ""
+    profile = {**profile, **root.review.get("profile", {})}
+    profile.pop("position", None)
     return group, inputs, profile
 
 
@@ -107,12 +114,15 @@ def detail(key: int, db: DB, response: Response):
             "dispatches": dispatches(db, root),
             "evidence_enabled": os.getenv("QRM_REPLY_EVIDENCE")=="1",
             "evidence":root.review.get("evidence",[]),
+            "department_mapping": {**raw_department([(s, rows) for s, _, _, rows, _, _ in inputs]),
+                                   "manual": "department" in root.review.get("profile", {})},
+            "detected_count": sum(len(rows) for _, _, _, rows, _, _ in inputs),
             "summary_errors":[s.config.get("summary_error") or "대상자별 집계 결과가 없습니다."
                               for s,*_ in inputs if s.config.get("summary_aql") and s.config.get("summary_result")==[]],
-            "summary": [{"Offense":o.id, **item} for s,o,_,rows,*_ in inputs
-                        for item in summary_rows(s,o,rows)],
+            "summary": summaries_for(inputs),
+            "scope_comparison":[{"offense_id":s.offense_id,**s.config["scope_stats"]} for s,*_ in inputs if s.config.get("scope_stats")],
             "detections": [{"id": offense.id, "description": offense.description,
-                            "detected_at": offense.detected_at, "rows": [r.payload for r in rows]}
+                            "detected_at": offense.detected_at, "rows": [{k:v for k,v in r.payload.items() if k != "_qrm_verified_scope"} for r in rows]}
                            for _, offense, _, rows, _, _ in inputs]}
 
 
@@ -142,6 +152,12 @@ def decide(data: Decision, db: DB):
         origins = {require(db, Offense, row.offense_id).origin for row in linked}
         if len(origins)!=1 or len(roots) < 2 or any(identity(row) != identity(first) for row in roots):
             raise HTTPException(409, "같은 시스템·정책·대상자의 대기 건만 묶을 수 있습니다.")
+        if any(row.config.get("query_mode")=="policy_user" for row in linked):
+            if not all(row.config.get("scope_stats") for row in linked):
+                raise HTTPException(409,"Offense 기준 소명과 정책 전체 조회 소명은 별도로 관리하세요.")
+            periods=sorted((row.config["scope_stats"]["start"],row.config["scope_stats"]["end"]) for row in linked)
+            if any(left[1] > right[0] for left,right in zip(periods,periods[1:])):
+                raise HTTPException(409,"조회 기간이 중복되는 전체 조회 건은 중복 집계를 방지하기 위해 묶을 수 없습니다.")
         from ...models import Dispatch
         if db.scalar(select(Dispatch.id).where(Dispatch.subject_id.in_([row.id for row in roots]))):
             raise HTTPException(409, "기존 승인 이력이 있는 건은 독립적으로 관리하세요.")
@@ -182,9 +198,15 @@ def decide(data: Decision, db: DB):
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_max_length=254)
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_legacy_position(cls, data):
+        if isinstance(data, dict):
+            return {k:v for k,v in data.items() if k != "position"}
+        return data
+
     user_name: str = Field(min_length=1)
     department: str
-    position: str
     email: str
     version: int
 
@@ -227,6 +249,51 @@ def materials(key: int, db: DB, response: Response, request: Request):
     return preview(request, *compose(db, key))[0]
 
 
+def excel_settings_data(root, inputs):
+    from .templates import position_field, position_columns
+    fields = sorted({key for _, _, _, rows, _, _ in inputs for row in rows for key in row.payload
+                     if key != "_qrm_verified_scope" and not position_field(key) and FIELD.fullmatch(key)})
+    columns = root.review.get("excel_override")
+    if columns is None:
+        columns = root.review.get("templates", {}).get("excel", {}).get("columns") or default_template("excel", fields).columns
+    if not root.review.get("templates",{}).get("excel",{}).get("id") and not root.review.get("excel_override"):
+        columns = [{"label":"발생일시","variable":"log.devicetime","format":"kst","width":24}
+                   if "devicetime" in fields else {"label":"탐지정책","variable":"policy","width":28}]
+    return {"id": root.id, "version": root.review["version"], "policy_id": root.policy_id,
+            "fields": fields, "columns": position_columns(columns) or default_template("excel", fields).columns, "override": "excel_override" in root.review,
+            "detected_count": sum(len(rows) for _, _, _, rows, _, _ in inputs)}
+
+
+class ExcelSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int
+    columns: list[TemplateColumn] | None = Field(None, min_length=1, max_length=50)
+
+
+@router.get("/{key}/excel-settings")
+def get_excel_settings(key: int, db: DB):
+    root, inputs, _ = compose(db, key)
+    return excel_settings_data(root, inputs)
+
+
+@router.put("/{key}/excel-settings")
+def save_excel_settings(key: int, data: ExcelSettings, db: DB):
+    root, inputs, profile = compose(db, key, data.version)
+    columns = None if data.columns is None else [c.model_dump() for c in data.columns]
+    if columns is not None:
+        allowed = {"log." + k for k in excel_settings_data(root, inputs)["fields"]}
+        from .templates import BUILTIN_VARIABLES
+        if len({c["label"] for c in columns}) != len(columns) or any(
+            c["variable"] not in allowed and c["variable"] not in BUILTIN_VARIABLES for c in columns):
+            raise HTTPException(422, "실제 반환 필드 또는 기본 변수와 중복되지 않는 열 제목을 선택하세요.")
+    record(root, "건별 Excel 열 변경" if columns is not None else "정책 템플릿 Excel 열 복원", excel_override=columns)
+    if columns is None:
+        root.review = {k:v for k,v in root.review.items() if k != "excel_override"}
+    # Validate all rows before persisting the change; approval is based on new output.
+    build(root, inputs, profile)
+    return excel_settings_data(root, inputs)
+
+
 @router.put("/{key}/draft")
 def save_draft(key: int, data: Draft, db: DB):
     root, inputs, profile = compose(db, key, data.version)
@@ -258,7 +325,7 @@ def save_draft(key: int, data: Draft, db: DB):
 def apply_latest(key: int, version: int, db: DB):
     root, inputs, _ = compose(db, key, version)
     versions = bindings(db, root, inputs)
-    record(root, "최신 템플릿 적용 · " + version_label(versions), templates=versions, draft={})
+    record(root, "최신 템플릿 적용 · " + version_label(versions), templates=versions, draft={k:v for k,v in root.review.get("draft",{}).items() if k in ("recipient","cc","deadline")})
     return {"id": key}
 
 
@@ -374,6 +441,8 @@ def assign(data: Assignment, db: DB):
 
 @router.post("/export")
 def export_reviews(targets: list[Target], db: DB):
+    if not 1 <= len(targets) <= 1000 or len({t.id for t in targets}) != len(targets):
+        raise HTTPException(422, "중복 없이 1~1000건을 선택하세요.")
     from types import SimpleNamespace
     from .templates import safe_cell, kst
     headers = ["번호","시스템","정책","대상자","상태","탐지일 KST","최초 발송","기한","회신일","완료일","담당자","변경 이력"]
@@ -388,3 +457,45 @@ def export_reviews(targets: list[Target], db: DB):
                      row["deadline"],row["replied"],kst(row["completed"]) if row["completed"] else "",row["owner"],
                      " / ".join(kst(h["time"])+" "+h["action"] for h in root.review.get("history",[]))]])
     return workbook_response(SimpleNamespace(columns=[{"label":k} for k in headers],options={}),rows,"history.xlsx")
+
+class BulkTransition(BaseModel):
+    targets: list[Target] = Field(min_length=1,max_length=100)
+    action: Literal["제외","재처리"]
+    reason: str = Field(min_length=1,max_length=1000)
+
+
+@router.post("/batch-transition")
+def batch_transition(data: BulkTransition, db: DB):
+    if len({t.id for t in data.targets})!=len(data.targets) or not data.reason.strip():
+        raise HTTPException(422,"중복 없는 대상과 처리 사유가 필요합니다.")
+    # Validate every target before performing any transition in the same transaction.
+    allowed = {"제외":("메일 작성","소명 진행","회신 완료"),"재처리":("소명 완료","제외")}
+    for target in data.targets:
+        root=require(db,Subject,target.id)
+        if stage(members(db,root)) not in allowed[data.action] or root.review.get("version",0)!=target.version:
+            raise HTTPException(409,"상태 또는 버전이 변경되었습니다. 목록을 새로고침하세요.")
+    for target in data.targets:
+        transition(target.id,Transition(version=target.version,action=data.action,reason=data.reason),db)
+    return {"count":len(data.targets)}
+
+
+@router.post("/batch-excel")
+def batch_excel(targets: list[Target], request: Request, db: DB):
+    import io, zipfile
+    from .templates import workbook_bytes
+    from ...smtp import settings
+    if not 1<=len(targets)<=10 or len({t.id for t in targets})!=len(targets):
+        raise HTTPException(422,"메일 작성 건을 중복 없이 1~10건 선택하세요.")
+    data=io.BytesIO()
+    with zipfile.ZipFile(data,"w",zipfile.ZIP_DEFLATED) as archive:
+        for target in targets:
+            root,inputs,profile=compose(db,target.id,target.version)
+            if sum(len(item[3]) for item in inputs)>50000:
+                raise HTTPException(422,"개별 상세 행 50,000개 초과")
+            _, template, rows=build(root,inputs,profile,mask=settings(request).mask)
+            _, content=workbook_bytes(template,rows,f"review-{target.id}.xlsx")
+            if len(content)>25*1024**2 or data.tell()+len(content)>50*1024**2:
+                raise HTTPException(422,"Excel 묶음 용량 상한 초과")
+            archive.writestr(f"review-{target.id}.xlsx",content)
+    return Response(data.getvalue(),media_type="application/zip",headers={"Cache-Control":"no-store",
+          "Content-Disposition":'attachment; filename="review-details.zip"',"X-Content-Type-Options":"nosniff"})

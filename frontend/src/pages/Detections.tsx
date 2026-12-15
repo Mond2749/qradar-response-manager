@@ -83,7 +83,7 @@ function SubjectsTable({ rows, select }: { rows: Subject[]; select: (row: Subjec
       {rows.map(row => <tr key={row.id}>
         <td>#{row.offense_id}</td>
         <td><button className="text-link" onClick={() => select(row)}>{row.user_name}</button></td>
-        <td>{row.user_id}</td><td>{row.service}<small>{row.explanation || row.policy}</small></td><td>{row.count}건</td><td>{row.email || '—'}</td><td><Status value={row.status}/></td>
+        <td>{row.user_id}</td><td>{row.service}<small>{row.explanation || row.policy}</small></td><td>{row.count}건{row.scope_stats && <small>근거 {row.scope_stats.offense_count}건 / 전체 {row.scope_stats.policy_count}건</small>}</td><td>{row.email || '—'}</td><td><Status value={row.status}/></td>
         <td><ProgressBadge value={row.progress}/></td>
       </tr>)}
     </Table>

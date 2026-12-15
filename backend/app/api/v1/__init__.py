@@ -17,6 +17,8 @@ router.include_router(diagnostic.router)
 router.include_router(collection.router)
 router.include_router(templates.router)
 router.include_router(hr.router)
+from . import rc2
+router.include_router(rc2.router)
 
 router.include_router(reviews.router)
 router.include_router(mail.router)

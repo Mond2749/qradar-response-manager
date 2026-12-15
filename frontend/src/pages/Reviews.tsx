@@ -1,7 +1,11 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { AllCases } from './Responses'
 import { routes } from '../navigation'
-import { useEffect, useState } from 'react'
+import { Role } from '../Gate'
+import { ExcelEditor } from './ExcelSettings'
+import { ReviewActions } from '../components/ReviewActions'
+import type { ScopeCounts } from '../api/types'
+import { useContext, useEffect, useState } from 'react'
 import { downloadFile, request } from '../api/client'
 import { useAction, useData } from '../api/useData'
 import { Dialog, Feedback, Submit } from '../components/Controls'
@@ -11,12 +15,13 @@ import { kst } from '../components/CaseEditor'
 type Row = { progress:string;exclusion_reason:string;owner:string; memo:string; deadline:string; additional:boolean; first_sent?:string; id:number; version:number; stage:string; service:string; policy:string; user_id:string
   user_name:string; offenses:number[]; mapping:string; detected:string[]; sent?:string; replied?:string; completed?:string }
 type Review = Row & {
+  scope_comparison:ScopeCounts[]; department_mapping:{conflict:boolean;candidates:string[];manual:boolean}
   response:string; comment:string; result:string; evidence_enabled:boolean; evidence:{round:number;sha256:string}[]
   summary_errors:string[]; summary:Record<string,unknown>[]
   profile: Record<string,string>
   detections:{ id:number; detected_at:string; description:string; rows:Record<string,unknown>[] }[]
   dispatches:{id:number; round:number; state:string; approved:string; result:{time?:string; refused?:string[]; accepted?:string[]};
-    mail:{subject:string; recipient:string; cc:string; sender:string; html:string; filename:string; server:string}}[]
+    mail:{message_id?:string;manual_verification?:{actor:string;reason:string};subject:string; recipient:string; cc:string; sender:string; html:string; filename:string; server:string}}[]
   history:{ time:string; actor:string; action:string }[]
 }
 
@@ -187,7 +192,7 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
           onClick={()=>filter(s)}>{s==='전체' ? '전체 · 상세 검색' : s+' · '+(list.data?.filter(r=>r.stage===s).length??0)}</button>)}
     </div>
     <Feedback error={list.error || (!key ? action.error : '')} notice={!key?action.notice:''}/>
-    {stage==='전체' ? <AllCases reviews={list.data??[]} onReview={inspect} revision={action.revision}
+    {stage==='전체' ? <AllCases reviews={list.data??[]} onReview={inspect} pending={ids=>controls((list.data??[]).filter(r=>ids.includes(r.id)))} revision={action.revision}
       updated={()=>refreshList(n=>n+1)}/> : <>
     <div className="toolbar review-filters">
       <label>기간 기준<select value={period} onChange={e => {periodBy(e.target.value as typeof period);pick([]);setPage(0)}}>
@@ -230,6 +235,7 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
         return '담당자와 메모를 저장했습니다.'
       })
     }}><input name="owner" aria-label="담당자" placeholder="담당자"/><input name="memo" aria-label="내부 메모" placeholder="내부 메모"/><Submit busy={action.busy} label="선택 건에 적용"/></form>}
+    {targets.length>0 && ['메일 작성','소명 진행','회신 완료','소명 완료','제외'].includes(stage) && <ReviewActions key={targets.map(t=>t.id).join(',')} selection={targets} refresh={()=>{pick([]);refreshList(n=>n+1)}}/>}
     {stage === '검토 대기' && targets.length>0 && controls(targets)}
     {stage==='메일 작성' && targets.length>0 && <button className="btn primary m-3" disabled={!targets.length||targets.length>20||action.busy} onClick={()=>action.run(async()=>{
       previewBatch(await Promise.all(targets.map(r=>request<Material>('/reviews/'+r.id+'/materials'))))
@@ -239,11 +245,12 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
       <Feedback error={action.error}/>
       {approval.map(m=><section key={m.id}>
         <strong>#{m.id} · {m.subject}</strong>
+        {m.manual_required && <p role="alert">수신자 매핑 확인 필요 · 관리자 개별 승인 대상</p>}
         <p>{m.sender} → {m.recipient} · 참조 {m.cc}</p>
         <iframe sandbox="" title={'승인 검토 '+m.id} srcDoc={m.html} style={{width:'100%',height:420}}/>
         <button className="btn" onClick={()=>downloadFile('/reviews/'+m.id+'/excel?version='+m.version,m.excel.filename)}>{m.excel.filename} · {m.excel.count}건</button>
       </section>)}
-      <button className="btn primary" disabled={action.busy} onClick={()=>{
+      <button className="btn primary" disabled={action.busy||approval.some(m=>m.manual_required)} onClick={()=>{
         if(confirm('표시된 메일과 첨부를 모두 확인하고 승인할까요?'))void action.run(async()=>{
           await request('/mail/batch','POST',approval.map(({id,version,fingerprint})=>({id,version,fingerprint})))
           previewBatch([]);pick([]);filter('발송 대기')
@@ -274,6 +281,7 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
         <p>발송 {row.sent ? kst(row.sent) : '—'} · 회신 {row.replied || '—'} · 완료 {row.completed ? kst(row.completed) : '—'}</p>
         <p>{Object.values(row.profile).filter(Boolean).join(' · ')}</p>
         <h3>탐지 요약</h3>
+        {row.scope_comparison.map(s=><p key={s.offense_id}>#{s.offense_id} · 근거 {s.offense_count}건 / 정책 전체 {s.policy_count}건</p>)}
         {row.summary_errors.map((err,i)=><p role="alert" key={i}>{err}</p>)}
         {row.summary.length ? <DetectionRows rows={row.summary}/> : <p>배정 가능한 요약 없음 · 설정 확인 필요</p>}
         <h3>연결 Offense 및 상세 내역</h3>
@@ -288,7 +296,8 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
           })
         }}>
           <h3>이 건의 대상자 정보</h3>
-          <fieldset className="fields" disabled={draftDirty}>{Object.entries({user_name:'이름',department:'부서',position:'직급',email:'이메일'}).map(([k,label]) =>
+          {row.department_mapping.conflict && <p className="feedback">부서 후보 충돌 · {row.department_mapping.candidates.join(', ')} · {row.department_mapping.manual?'수동 입력됨':'직접 확인해 저장하세요.'}</p>}
+          <fieldset className="fields" disabled={draftDirty}>{Object.entries({user_name:'이름',department:'부서',email:'이메일'}).map(([k,label]) =>
             <label key={k}>{label}<input name={k} defaultValue={row.profile[k]} required={k==='user_name'} type={k==='email'?'email':'text'}/></label>)}</fieldset>
           {profileDirty && <p className="operation-hint">대상자 정보를 저장한 뒤 다음 단계를 진행하세요.</p>}
           {draftDirty && <p className="operation-hint">메일 초안을 임시 저장하면 대상자 정보를 수정할 수 있습니다.</p>}
@@ -315,6 +324,8 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
           }}>미수락 확인 후 작성으로 복귀</button>}
         {row.dispatches.map(d => <details key={d.id} open={d.state==='승인'}>
           <summary>{d.round}차 · {kst(d.approved)} 승인 · {d.state} {d.result.time && kst(d.result.time)}</summary>
+          <p>Message-ID {d.mail.message_id || '기존 승인본 · 이력 확인 필요'}</p>
+          {d.mail.manual_verification && <p>주소 확인 · {d.mail.manual_verification.actor} · {d.mail.manual_verification.reason}</p>}
           <p>{d.mail.server} · 발신 {d.mail.sender} · 수신 {d.mail.recipient} · 참조 {d.mail.cc || '없음'}</p>
           <p>수락 {d.result.accepted?.join(', ')} / 거절 {d.result.refused?.join(', ')}</p>
           <p>{d.mail.subject}</p>
@@ -374,13 +385,15 @@ export function Reviews({routeStage:stage}:{routeStage:string}) {
   </section>
 }
 
-type Material = { id:number; missing:string[];
+type Material = { id:number; manual_required:boolean; missing:string[];
   sender:string; server:string; fingerprint:string; templates:string; subject:string; subject_template:string; body:string; recipient:string; cc:string; deadline:string
   version:number; html:string; excel:{filename:string; count:number; headers:string[]; rows:unknown[][]}
 }
 function Composer({ row, refresh, dirty, change }: {
   row: Review; refresh: (approved?:boolean) => void; dirty:boolean; change:(dirty:boolean)=>void
 }) {
+  const [reason,setReason]=useState('')
+  const admin=useContext(Role)==='admin'
   const path = '/reviews/' + row.id
   const [revision,reload] = useState(0)
   const {data, error} = useData<Material>(path + '/materials',revision)
@@ -390,12 +403,14 @@ function Composer({ row, refresh, dirty, change }: {
     : !data?.server || !data.sender ? 'SMTP 서버와 발신자 설정을 확인하세요.'
     : !smtp.data.enabled ? 'SMTP 발송이 꺼져 있습니다. 발송을 활성화한 뒤 설정을 다시 확인하세요.' : ''
   const approvalHint = !data?.recipient ? '수신자를 직접 입력하고 임시 저장하세요.'
+    : data.manual_required && !admin ? '미매핑·이메일 누락은 관리자만 개별 승인할 수 있습니다.'
+    : data.manual_required && reason.trim().length<5 ? '주소 확인 근거를 5~300자로 입력하세요.'
     : data.missing?.length ? '필수값을 입력한 뒤 다시 저장하세요.' : smtpHint
   return <section className="panel composer">
     <div className="flex flex-wrap gap-3 items-center">
       <h2>메일 작성</h2>
-      <button className="btn" onClick={() => {
-        if (confirm('현재 초안을 초기화하고 최신 템플릿을 적용할까요?')) void action.run(async () => {
+      <button className="btn" disabled={dirty||action.busy} onClick={() => {
+        if (confirm('저장된 수신·참조·기한을 유지하고 제목과 본문을 최신 템플릿으로 교체할까요?')) void action.run(async () => {
           await request(path + '/apply?version=' + row.version, 'POST')
           refresh()
           return ''
@@ -405,6 +420,9 @@ function Composer({ row, refresh, dirty, change }: {
     <Feedback error={error || action.error}/>
     {data && <>
       <p>{data.templates}</p>
+      {!dirty && <details><summary>이 건의 Excel 열 설정</summary>
+        <ExcelEditor path={path+'/excel-settings'} saved={()=>refresh()}/>
+      </details>}
       <p className="operation-hint">수신자와 참조자는 직접 입력하세요. 여러 주소는 쉼표로 구분합니다.</p>
       <div className="mail-layout">
       <form onChange={() => change(true)} onSubmit={e => {
@@ -436,6 +454,9 @@ function Composer({ row, refresh, dirty, change }: {
           await downloadFile(path + '/excel?version=' + data.version, data.excel.filename.replace(/(\.xlsx)?$/i,'.xlsx'))
           return ''
         })}>{data.excel.filename} · Excel 다운로드</button>
+        {data.manual_required && admin && <label>미등록 수신자 주소 확인 근거
+          <textarea value={reason} onChange={e=>setReason(e.target.value)} maxLength={300} placeholder="대상자와 주소를 독립적으로 대조한 근거 (5~300자)"/>
+        </label>}
         {approvalHint && <div className="feedback" role="status">
           {approvalHint}
           {approvalHint===smtpHint && (smtp.error || smtp.data) && <div className="toolbar">
@@ -445,7 +466,7 @@ function Composer({ row, refresh, dirty, change }: {
         </div>}
         <button className="btn primary" disabled={action.busy || !!approvalHint} onClick={() => {
           if (confirm('수신자와 본문, 첨부 내역을 확인하고 발송 대기로 승인할까요?')) void action.run(async () => {
-            await request('/mail/'+row.id+'/approve','POST',{version:data.version,fingerprint:data.fingerprint})
+            await request('/mail/'+row.id+'/approve','POST',{version:data.version,fingerprint:data.fingerprint,manual_reason:reason.trim()})
             refresh(true)
             return ''
           })

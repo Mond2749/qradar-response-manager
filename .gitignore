@@ -94,3 +94,8 @@ Desktop.ini
 *.tgz
 certs/
 *.bak
+portable.json
+QRM-HF9/
+QRM-HF9-Run/
+rc1-python.diff
+rc2-test-python.diff

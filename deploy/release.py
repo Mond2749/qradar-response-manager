@@ -98,6 +98,25 @@ def tree(folder, prefix=""):
             yield prefix+f.relative_to(folder).as_posix(), f
 
 
+def portable_metadata():
+    """실행 파일과 UI의 입력 소스를 고정하고 현장 설정은 포함하지 않는다."""
+    sources = [ROOT / name for name in ("frontend/package.json", "frontend/package-lock.json",
+        "frontend/index.html", "frontend/tsconfig.json", "frontend/vite.config.ts", "deploy/release.py",
+        "backend/alembic.ini", "backend/requirements.txt", "backend/jdbc/Worker.java")]
+    for folder in ("backend/app", "backend/migrations", "frontend/src", "frontend/public", "deploy/windows"):
+        sources.extend(p for _, p in tree(ROOT / folder)
+                       if p.suffix in {".py",".mako",".tsx",".ts",".css",".svg",".ps1",".bat"}
+                       or p.name == "portable.example.json")
+    manifest = OUT / "SOURCE.sha256"
+    manifest.write_text("".join(f"{digest(p)}  {p.relative_to(ROOT).as_posix()}\n"
+                                for p in sorted(sources)), encoding="utf8")
+    info = OUT / "BUILD_INFO.txt"
+    info.write_text(f"QRadar Response Manager v{VERSION} · Windows x64 Portable\n"
+                    f"SOURCE.sha256 · SHA-256 {digest(manifest)}\n"
+                    "합성 검증용 · 최초 실행은 preflight.bat -Mock, start.bat -Mock\n", encoding="utf8")
+    return {p.name:p for p in (manifest, info)}
+
+
 def package(kind):
     files = {}
     for name in ("README_OFFLINE.md","API_REFERENCE.md"):
@@ -113,6 +132,9 @@ def package(kind):
         if f.is_file():
             files["licenses/npm/"+f.relative_to(FRONT/"node_modules").as_posix()] = f
     if PORTABLE==RC:
+        files.update(portable_metadata())
+        files["RELEASE_NOTES.md"] = ROOT/"RELEASE_NOTES.md"
+        files["HF9_VALIDATION.md"] = ROOT/"docs/HF9_VALIDATION.md"
         files["backend/jdbc/Worker.java"]=ROOT/"backend/jdbc/Worker.java"
         for name in ("COMPANY_VALIDATION_GUIDE.md","SMTP_INTEGRATION.md","JDBC_INTEGRATION.md","DEPLOYMENT.md","MOCK_QUICKSTART.md"):
             files[name]=ROOT/"docs"/name
@@ -122,7 +144,11 @@ def package(kind):
             files["licenses/"+name] = BUILD/name
         files.update({p.name:p for p in (HERE/"docker").iterdir() if p.suffix in (".bat",".ps1",".yaml")})
     else:
-        files.update(tree(HERE/"windows"))
+        for name, path in tree(HERE/"windows"):
+            if name == "portable.example.json":
+                files["portable.json"] = path
+            elif path.suffix in (".bat", ".ps1", ".py"):
+                files[name] = path
         for folder in ("python","pgsql","swagger"):
             for name,p in tree(PACKAGE_RUNTIME/folder,folder+"/"):
                 if "site-packages/bin/" in name or "site-packages/pip/" in name or "site-packages/pip-" in name:
@@ -159,7 +185,7 @@ def package(kind):
                 files[name]=ROOT/name
     manifest=[]
     dest=OUT/f"{PRODUCT}-{kind}.zip"
-    with zipfile.ZipFile(dest,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:
+    with zipfile.ZipFile(dest,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=3) as z:
         for name,source in sorted(files.items()):
             if name.startswith(("data/","build/",".git/")) or name.endswith((".log",".dpapi",".pwd",".key",".pfx",".dump",".har",".sqlite",".xlsx")):
                 raise ValueError(name)
@@ -170,7 +196,7 @@ def package(kind):
                 checksum=digest(source)
             else:
                 buf=source.read_bytes()
-                if name in ("HANDOVER.md","QRADAR_INTEGRATION.md","README_OFFLINE.md","API_REFERENCE.md"):
+                if name in ("HANDOVER.md","QRADAR_INTEGRATION.md","README_OFFLINE.md","API_REFERENCE.md","MOCK_QUICKSTART.md"):
                     body=buf.decode("utf8").replace("../deploy/README_OFFLINE.md","README_OFFLINE.md")
                     body=body.replace("../README.md","README_OFFLINE.md").replace("../.env.example",".env.example")
                     body=body.replace("../.gitignore","README_OFFLINE.md").replace("STEP3.md#progress","README_OFFLINE.md")
@@ -178,6 +204,9 @@ def package(kind):
                     body=body.replace("../docs/HANDOVER.md","HANDOVER.md")
                     body=body.replace("../docs/TROUBLESHOOTING.md","TROUBLESHOOTING.md")
                     body=body.replace("ROADMAP.md","README_OFFLINE.md").replace("STEP3.md","API_REFERENCE.md")
+                    # 개발 저장소 전용 문서는 Portable에서 일반 텍스트로 표시한다.
+                    body = re.sub(r"\[([^\]]+)\]\((?:\.\./(?:CHANGELOG|CONTRIBUTING)|PUBLIC_REVIEW)\.md\)",
+                                  r"\1(소스 저장소)", body)
                     buf=body.encode("utf8")
                 if name.endswith((".ps1",".bat")):
                     buf=buf.replace(b"\r\n",b"\n").replace(b"\n",b"\r\n")
@@ -208,6 +237,8 @@ def checksums():
 
 
 if __name__=="__main__":
+    if PORTABLE and (OUT/f"{PRODUCT}-windows-portable.zip").exists():
+        raise SystemExit("기존 패키지를 보존하세요. QRM_RC_BUILD에 새 폴더를 지정하세요.")
     inventory()
     kinds = ["windows-portable"] if PORTABLE else sys.argv[1:]
     for kind in kinds or ["windows-portable","docker-offline","offline-dev"]:

@@ -9,6 +9,8 @@ from .models import Execution
 
 
 def summary_spec(config, query):
+    if not query.casefold().endswith(WINDOW.casefold()) and not re.search(r"\b(?:START|STOP|LAST|TIMES)\b", query, re.I):
+        query += " " + WINDOW
     match = re.fullmatch(r"SELECT (.+?) FROM events WHERE (.+?) GROUP BY (.+?) " + re.escape(WINDOW), query, re.I)
     if not match:
         raise QueryError("Summary SELECT, WHERE, GROUP BY 및 기간을 확인하세요.")

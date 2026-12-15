@@ -1,12 +1,38 @@
-# QRadar 연동 시험 안내 · STEP 3-1 / STEP 4
+# QRadar 연동 시험 안내
 
-## v1.0.0-rc.1
+## v1.0.0-rc.2-hotfix.9
 
 QRadar 7.5.0 UP14, API 27.0이 검증 대상이다. 실제 콘솔은 미검증이다. Real GUI 주소는 QRM_QRADAR_HOSTS의 허용 호스트와 TLS 검증이 필요하다. 연결 실패 시 Mock 전환은 없다.
 
 Offense 조회는 start_time을 사용한다. 동일 ID는 예약 수집에서 제외하므로 뒤에 추가된 이벤트와 상태 변경을 자동 반영하지 않는다. 원격 Offense 상태를 변경하지 않는다. 실제 Raw 수집은 devicetime 밀리초 누락·기간 이탈을 오류로 처리한다. 서버 측 START/STOP 의미와 필드 타입은 현장 확인 대상이다.
 
-지원하는 SELECT 하위 문법만 허용한다. aggregation의 raw_schema·summary_schema는 key, label, format(text, number, kst), required를 가진 배열이다. Summary에는 식별자와 GROUP BY가 필요하다. 여러 Offense의 집계값을 합산하지 않는다. 공유 로그소스의 정책 범위가 모호하면 요약을 보류한다.
+지원하는 SELECT 하위 문법만 허용한다. aggregation의 raw_schema·summary_schema는 key, label, format(text, number, kst), required를 가진 배열이다. Summary에는 식별자와 GROUP BY가 필요하다. 별도 Summary AQL의 결과는 Offense별로 구분한다. 기본 요약은 동일 일자·정책별 Raw 행 수를 사용한다. 공유 로그소스의 정책 범위가 모호하면 요약을 보류한다.
+
+## 조회 범위와 사용자 대조
+
+Offense 목록을 수집할 기간과 상세 자료의 업무일은 독립적이다. 로그소스 ID로 시스템을, 설명 키워드·룰로 정책을 판단한다. 미확인 소스는 자동으로 버리지 않는다. 무관한 소스임을 확인한 뒤 탐지 예외 관리에서 ID와 사유를 등록한다. 전체 동기화는 페이지 범위와 총수를 확인한 목록의 신규 ID만 추가한다. 이름 차이와 미반환은 검토 대상으로 남긴다. 예약은 기본 꺼짐이며 같은 콘솔과 유효한 설정이 필요하다.
+
+탐지 정책 관리에서 추출 방식은 Offense 필드, 식별 필드는 offense_source로 설정한다. 이 값이 조회 대상이다. 사용자 ID 필드와 이름 필드는 실제로 반환되는 Raw 열 이름이다. 부서 반환 필드는 별도로 연결한다. 값이 하나면 자동 반영하고 충돌하면 직접 확인한다.
+
+다음은 혼합 소스용 합성 예시다. 실제 매핑과 행위 조건은 관리자가 검증해야 한다.
+
+```sql
+SELECT logsourceid, starttime, devicetime, "EMP_NO", "NAME", "ACTION"
+FROM events
+WHERE logsourceid IN ({{logsource_ids}})
+AND "EMP_NO" = '{{user_id}}'
+AND "ACTION" = 'download'
+ORDER BY devicetime DESC
+```
+
+사용자·정책 전체 조회에서는 별도 Summary AQL을 비운다. Raw에 GROUP BY나 INOFFENSE를 직접 추가하지 않는다. 앱이 동일 기간의 근거 조회에 INOFFENSE를 붙인다. 근거가 없거나 전체에 근거가 하나라도 빠지면 중단한다. 선택 소스 전부가 업무 전용임을 확인한 경우에만 행위 필터를 생략한다. 일부만 전용이면 정책을 나눈다.
+
+## KST 업무일과 자료 갱신
+
+- 당일은 정규화한 Offense start_time의 KST 날짜를 사용한다. 지연 0분이면 연결 상한이 최소 1,440분이어야 한다. 기본 연결 상한 60분은 수동으로 늘린다. 기존 정책은 일괄 변경하지 않는다.
+- 전날 23시 발생, 다음 날 02시 수신, 다음 날 기준 Offense인 경우에만 전일 배치와 지연 360분을 예시로 시험한다. 연결 상한은 최소 1,800분이다. 수신은 전날 00시부터 다음 날 06시 미만, devicetime은 전날 00시부터 다음 날 00시 미만이다. 지연은 0~1,440분이며 연결 상한은 최대 2,880분이다.
+- 연동·보안 관리에서 먼저 근거·전체 비교를 미리 보고 승인한다. 같은 Real 연결로 저장한 Offense만 가능하다. Mock 검증은 합성 HTTP를 사용한다. 독립 AQL 시험은 별도 진단이며 실행 결과를 업무 자료로 저장하지 않는다.
+- 갱신은 기존 초안을 저장한 뒤 별도로 미리 보고 승인한다. 승인·발송 이력이나 묶음이 없는 한 대상·한 정책만 허용한다. 성공 시 기존 상세를 교체하고 전후 건수와 해시를 남긴다. 실패하면 원본을 보존한다. 직접 쓴 본문 숫자와 최신 양식은 자동으로 갱신되지 않는다.
 
 ## 이전 단계 기록
 

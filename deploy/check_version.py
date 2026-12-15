@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def check(root, ref=""):
     package = json.loads((root / "frontend/package.json").read_bytes())
     value = package["version"]
-    if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.[1-9]\d*)?", value):
-        raise ValueError("지원하는 버전 표기는 X.Y.Z 또는 X.Y.Z-rc.N입니다.")
+    if not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-rc\.[1-9]\d*(?:-hotfix\.[1-9]\d*)?)?", value):
+        raise ValueError("지원하는 버전 표기는 X.Y.Z 또는 X.Y.Z-rc.N[-hotfix.M]입니다.")
     lock = json.loads((root / "frontend/package-lock.json").read_bytes())
     if lock["version"] != value or lock["packages"][""]["version"] != value:
         raise ValueError("frontend/package-lock.json 버전 불일치")
@@ -40,7 +40,7 @@ def next_rc(root):
     base, sep, number = old.partition("-rc.")
     if not sep:
         raise ValueError("정식 버전에서는 새 버전 범위를 먼저 결정하세요.")
-    new = f"{base}-rc.{int(number) + 1}"
+    new = f"{base}-rc.{int(number.partition('-hotfix.')[0]) + 1}"
     changes = {}
     for name, count in (("frontend/package.json", 1), ("frontend/package-lock.json", 2),
                         ("backend/app/__init__.py", 1), ("deploy/linux/Dockerfile", 1),

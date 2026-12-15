@@ -1,5 +1,11 @@
 # QRadar 수동 시험용 경로 참조
 
+## HF9 애플리케이션 API
+
+기본 경로는 /api/v1이다. 쓰기 요청은 세션과 X-QRM 헤더가 필요하다. 관리자 전용 rc2 아래에서 aql, policy-compare, draft-refresh 각각에 POST preview와 POST confirm을 순서대로 사용한다. 미리보기는 동일 사용자·설정에서 120초 내 한 번만 승인한다. GET offenses/{id}, POST retry, GET·PUT security, GET clock, GET audit-export, GET·PUT catalog-sync 및 excel-policy/{id}를 제공한다.
+
+목록 수동 동기화는 POST sync/sources와 sync/rules다. GET·PUT reviews/{id}/excel-settings, POST reviews/batch-transition, reviews/export, reviews/batch-excel은 소명 버전을 확인한다. POST mail/{id}/approve의 manual_reason은 관리자 개별 승인용이다. 승인과 발송은 분리한다.
+
 [IBM QRadar API 문서](https://ibmsecuritydocs.github.io/)의 20.0 예제를 대조해 정리했다. 현장 전달 기준은 7.5.0 UP14 및 REST API 27.0이다. 세부 응답은 현장 검증 대상이다. 아래는 인터넷 없이 읽을 수 있는 구현 요약이다. 공식 링크는 온라인 참고용이다.
 
 | 요청 | 시험 시 확인할 값 |

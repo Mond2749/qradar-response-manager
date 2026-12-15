@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import type { Policy, ProgressRecord, Service, Subject } from '../api/types'
 import { useData } from '../api/useData'
+import { ReviewActions } from '../components/ReviewActions'
 import { BulkEditor, kst, ProgressBadge, ProgressOptions } from '../components/CaseEditor'
 import { Feedback, Status } from '../components/Controls'
 import { PageTitle } from '../components/Layout'
@@ -22,13 +23,14 @@ function monthRange(month: string) {
   return [start, month + '-' + String(end).padStart(2, '0')] as const
 }
 
-type ReviewInfo = {id:number;stage:string;offenses:number[];user_name:string}
-export function AllCases({reviews,onReview,updated,revision:reviewRevision}:{
-  reviews: ReviewInfo[];onReview:(id:number)=>void;updated:()=>void;revision:number
+type ReviewInfo = {id:number;version:number;stage:string;offenses:number[];user_name:string}
+export function AllCases({reviews,onReview,updated,pending,revision:reviewRevision}:{
+  pending:(ids:number[])=>ReactNode;reviews: ReviewInfo[];onReview:(id:number)=>void;updated:()=>void;revision:number
 }) {
   const [params, setParams] = useSearchParams()
   const [revision, refresh] = useState(0)
   const [selected, pick] = useState<number[]>([])
+  const [reviewStage,chooseStage]=useState('')
   const [bulk, edit] = useState(false)
   const [notice, notify] = useState('')
   const filters = new URLSearchParams(params)
@@ -42,11 +44,14 @@ export function AllCases({reviews,onReview,updated,revision:reviewRevision}:{
   const seen = new Set<number>()
   const rows = (list.data ?? []).filter(r=>{
     const id=r.review_id ?? r.id
-    if(seen.has(id))return false
+    if(seen.has(id) || (reviewStage && byId.get(id)?.stage!==reviewStage))return false
     seen.add(id)
     return true
   })
-  const editable = rows.filter(r => !r.managed)
+  const managed=rows.flatMap(r=>byId.get(r.review_id??r.id)??[])
+  const chosen=managed.filter(r=>selected.includes(r.id))
+  const editable = rows.filter(r => !reviewStage && !r.managed)
+  const reviewMode=!!reviewStage || !editable.length
   const checked = editable.filter(r => selected.includes(r.id))
   function reload() {
     pick([])
@@ -86,7 +91,9 @@ export function AllCases({reviews,onReview,updated,revision:reviewRevision}:{
       dateRange(start, end)
     }
   }
-  const all = <input type="checkbox" aria-label="현재 목록 전체 선택" disabled={!editable.length}
+  const all = reviewMode ? <input type="checkbox" aria-label="단계 전체 선택"
+    checked={!!managed.length && chosen.length===managed.length}
+    onChange={e=>pick(e.target.checked?managed.map(r=>r.id):[])}/> : <input type="checkbox" aria-label="현재 목록 전체 선택" disabled={!editable.length}
     checked={editable.length > 0 && checked.length === editable.length}
     ref={el => { if (el) el.indeterminate = checked.length > 0 && checked.length < editable.length }}
     onChange={e => pick(e.target.checked ? editable.map(r => r.id) : [])}/>
@@ -95,6 +102,9 @@ export function AllCases({reviews,onReview,updated,revision:reviewRevision}:{
       <div className="toolbar case-filters">
         <label>검색<input type="search" placeholder="Offense / ID / 이름 / 상태" value={value('q')}
           onChange={e => filter('q', e.target.value)}/></label>
+        <label>처리 단계<select value={reviewStage} onChange={e=>{chooseStage(e.target.value);pick([])}}>
+          <option value="">전체 단계</option>{[...new Set(reviews.map(r=>r.stage))].map(s=><option key={s}>{s}</option>)}
+        </select></label>
         <label>소명 상태<select value={value('progress')} onChange={e => filter('progress', e.target.value)}>
           <option value="">전체 상태</option><option>미완료</option><ProgressOptions/>
         </select></label>
@@ -133,23 +143,28 @@ export function AllCases({reviews,onReview,updated,revision:reviewRevision}:{
         <label>정렬 방향<select value={value('direction') || 'desc'} onChange={e => filter('direction', e.target.value)}>
           <option value="desc">내림차순</option><option value="asc">오름차순</option>
         </select></label>
-        <button className="btn" onClick={() => filter()}>초기화</button>
+        <button className="btn" onClick={() => {chooseStage('');filter()}}>초기화</button>
       </div>
       <p className="unit px-4 pt-3">소명 요청일은 SMTP에서 대상자 메일을 수락한 시점에 기록합니다.</p>
       <div className="toolbar">
         <h2>소명 대상 {rows.length}건</h2>
-        <span className="unit">단계 버튼으로 해당 건을 검토하세요. 이전 수동 처리 건은 대상자 이름으로도 열 수 있습니다.</span>
+        <span className="unit">처리 단계를 선택하면 해당 단계의 일괄 처리와 이력 다운로드를 사용할 수 있습니다. 이전 수동 처리 건은 대상자 이름으로도 열 수 있습니다.</span>
         {!!editable.length && <button className="btn ml-auto" disabled={!checked.length}
           onClick={() => edit(true)}>일괄 상태 변경 ({checked.length})</button>}
       </div>
+      {chosen.length>0 && reviewMode && chosen.every(r=>r.stage==='검토 대기') && pending(chosen.map(r=>r.id))}
+      {reviewMode && <ReviewActions key={selected.join(',')} selection={chosen} history refresh={reload}/>}
       <Table columns={[all,'Offense / 탐지일','대상자','시스템 / 정책','처리 단계','소명 요청일','로그','명단 매핑','최초 / 최근 완료','최근 상태 변경']}>
         {rows.map(r => {
           const review=byId.get(r.review_id ?? r.id)
           const view=()=>review ? onReview(review.id) : select(r)
           return <tr key={r.id} className={selected.includes(r.id) ? 'case-selected' : ''}>
-          <td><input type="checkbox" aria-label={r.offense_id + ' ' + r.user_id + ' ' + r.policy + ' 선택'}
+          <td>{reviewMode && review ? <input type="checkbox" aria-label={'단계 선택 '+review.id}
+            checked={selected.includes(review.id)}
+            onChange={e=>pick(e.target.checked?[...selected,review.id]:selected.filter(id=>id!==review.id))}/>
+            : <input type="checkbox" aria-label={r.offense_id + ' ' + r.user_id + ' ' + r.policy + ' 선택'}
             disabled={r.managed} checked={!r.managed && selected.includes(r.id)}
-            onChange={e => pick(e.target.checked ? [...selected, r.id] : selected.filter(id => id !== r.id))}/></td>
+            onChange={e => pick(e.target.checked ? [...selected, r.id] : selected.filter(id => id !== r.id))}/>}</td>
           <td>{(review?.offenses??[r.offense_id]).map(id=>'#'+id).join(', ')}<small>{kst(r.detected_at).slice(0,10)}</small></td>
           <td><button className="text-link" onClick={r.managed ? view : ()=>select(r)}
             aria-label={r.managed?undefined:r.user_name+' · '+r.progress+' · 수동 처리'}>{review?.user_name || r.user_name}</button><small>{r.user_id}</small></td>

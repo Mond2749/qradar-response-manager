@@ -31,7 +31,7 @@ async def test_review_people(api):
     assert result.status_code == 201
     assert (await api.post("employees", json=employee)).status_code == 409
     assert (await api.put("employees/"+str(result.json()["id"]), json={**employee,"position":"팀장"})).is_success
-    assert (await api.get("employees")).json()[-1]["position"] == "팀장"
+    assert "position" not in (await api.get("employees")).json()[-1]
     assert (await api.put(f"reviews/{c['id']}/profile", json={**profile,"version":0,"department":"수동"})).is_success
     assert (await decide(api, "request", c)).status_code == 409
     detail = (await api.get(f"reviews/{c['id']}")).json()
@@ -88,11 +88,13 @@ async def test_composition_isolated_history_and_workbook(api, engine):
     excel = {"name":"가상 엑셀","policy_id":pid,"options":options,"columns":[
         {"label":"시각","variable":"detected_at","format":"kst","width":32},
         {"label":"표식","variable":"log.marker"},{"label":"직급","variable":"position"}]}
+    assert (await api.post("templates/excel", json=excel)).status_code == 422
+    excel["columns"][-1] = {"label":"부서", "variable":"department"}
     assert (await api.post("templates/excel", json=excel)).is_success
     assert "marker" in (await api.get("templates/raw-fields/available")).json()
     assert (await decide(api,"request",a,b)).is_success
     path = f"reviews/{a['id']}"
-    assert (await api.put(path+"/profile", json={"user_name":"가상 수정","department":"<가상>","position":"=1+1",
+    assert (await api.put(path+"/profile", json={"user_name":"가상 수정","department":"=1+1<가상>","position":"=1+1",
                                                "email":"test@example.invalid","version":1})).is_success
     response = await api.get(path+"/materials")
     assert response.is_success, response.text
@@ -115,11 +117,13 @@ async def test_composition_isolated_history_and_workbook(api, engine):
     assert file.is_success and "filename*" in file.headers["content-disposition"]
     sheet = load_workbook(BytesIO(file.content))["상세"]
     assert sheet.auto_filter.ref == "A1:C3" and sheet.column_dimensions["A"].width == 32
-    assert sheet["C2"].value == "'=1+1" and sheet["C2"].data_type == "s"
+    assert sheet["C2"].value == "'=1+1<가상>" and sheet["C2"].data_type == "s"
     assert sheet["A2"].value == m["excel"]["rows"][0][0]
     assert [sheet["B2"].value, sheet["B3"].value] == ["A-01", "A-02"]
     assert (await api.post(path+"/apply?version=3")).is_success
-    assert (await api.get(path+"/materials")).json()["subject"] == "변경"
+    applied = (await api.get(path+"/materials")).json()
+    assert applied["subject"] == "변경" and applied["body"] != draft["body"]
+    assert all(applied[k] == draft[k] for k in ("recipient","cc","deadline"))
     assert "v2" in (await api.get(path)).json()["history"][-1]["action"]
     with Session(engine) as db, db.begin():
         row = db.scalar(select(LogRow).where(LogRow.subject_id == a["id"]))
@@ -136,7 +140,8 @@ async def test_multi_offense_mail(api):
     merged = (await api.get(f"reviews/{a['id']}")).json()
     assert (await decide(api,"request",merged)).is_success
     result = (await api.get(f"reviews/{a['id']}/materials")).json()
-    assert [row["Offense"] for row in result["summary"]] == [8001,8006]
+    assert [item["id"] for item in merged["detections"]] == [8001,8006]
+    assert sum(row["탐지건수"] for row in result["summary"]) == 2
     assert result["excel"]["count"] == 2
     assert (await api.get(f"reviews/{b['id']}/materials")).status_code == 409
 
@@ -180,7 +185,7 @@ async def test_builtin_reports_are_available_and_frozen(api,engine):
     with Session(engine) as db:
         snapshots=db.get(Subject,key).review["templates"]
         assert snapshots["mail"]["version"]==snapshots["excel"]["version"]==1
-        assert snapshots["excel"]["id"]==0 and "log.marker" in {c["variable"] for c in snapshots["excel"]["columns"]}
+        assert snapshots["excel"]["id"]==0 and {"policy"} == {c["variable"] for c in snapshots["excel"]["columns"]}
     assert (await api.post("templates/mail",json={"name":"추가 양식","subject_template":"새 양식","body_template":"<p>확인</p>"})).is_success
     info=(await api.get(f"reviews/{key}/materials")).json()
     assert info["subject"]==snapshots["mail"]["subject_template"] and "탐지 요약" in info["html"]
@@ -190,7 +195,7 @@ async def test_builtin_reports_are_available_and_frozen(api,engine):
     assert sheet.title=="상세 내역" and sheet.auto_filter.ref
     cells=list(sheet.values)
     assert list(cells[0])==info["excel"]["headers"] and len(cells)==3
-    assert [r[cells[0].index("marker")] for r in cells[1:]]==["A-01","A-02"]
+    assert cells == [("탐지정책",), (chosen["policy"],), (chosen["policy"],)]
     assert "B-01" not in str(cells)
     assert (await api.post("reviews/decide",json={"action":"complete","targets":[{"id":key,"version":1}],
                                                 "reason":"변경 불가","result":"확인"})).status_code==409

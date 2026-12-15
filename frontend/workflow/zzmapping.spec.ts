@@ -14,7 +14,7 @@ test('시스템 정책 매핑 · 원본 필드 및 수동 재분류', async ({ p
   await page.getByLabel('Log Source ID').fill('1, 2')
   await page.getByLabel('Description', {exact: true}).fill('문서 내보내기')
   await page.getByRole('button', {name: '매핑 테스트'}).click()
-  await expect(page.getByText('분류 완료 · 캔디탑스 · 가상 반출 검토')).toBeVisible()
+  await expect(page.getByText('분류 완료 · 가상포털 · 가상 반출 검토')).toBeVisible()
   await page.goto('/detections')
   await page.getByRole('button', {name: 'Mock QRadar 탐지 수집'}).click()
   await page.getByRole('button', {name: '#7002', exact: true}).click()

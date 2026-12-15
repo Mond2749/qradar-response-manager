@@ -6,7 +6,7 @@ x-common: &common
 services:
   postgres:
     <<: *common
-    image: qrm-postgres:1.0.0-rc.1
+    image: qrm-postgres:1.0.0-rc.2-hotfix.9
     pull_policy: never
     command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse"]
     environment:
@@ -24,7 +24,7 @@ services:
       retries: 30
   backend:
     <<: *common
-    image: qrm-api:1.0.0-rc.1
+    image: qrm-api:1.0.0-rc.2-hotfix.9
     pull_policy: never
     environment:
       POSTGRES_HOST: postgres
@@ -57,7 +57,7 @@ services:
       retries: 30
   nginx:
     <<: *common
-    image: qrm-proxy:1.0.0-rc.1
+    image: qrm-proxy:1.0.0-rc.2-hotfix.9
     pull_policy: never
     depends_on:
       backend:

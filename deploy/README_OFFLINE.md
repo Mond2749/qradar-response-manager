@@ -2,7 +2,7 @@
 
 ## 네트워크 및 메일 설계 확정
 
-사내 검증판은 내부망 전용이며, 메일은 대상자별 미리보기만 지원한다. 실제 SMTP 및 인사 DB를 연결하지 않는다. 가상 데이터를 사용하고 개인 전용 로컬 환경에서만 실행한다.
+RC.2 HF9는 대상자별 메일 작성, 승인과 별도 발송을 지원한다. 기본 발송은 꺼져 있다. HF9_VALIDATION.md 및 HANDOVER.md를 우선 확인한다. 아래 STEP 기록은 이전 판에 해당한다. 실제 SMTP 및 인사 DB를 연결하지 않는다. 가상 데이터를 사용하고 개인 전용 로컬 환경에서만 실행한다.
 
 **STEP 6 검증판**은 Windows Portable 전용이다. 개발 PC에서는 기존 오프라인 준비 자료와 깨끗한 QRM_PACKAGE_RUNTIME, 최신 frontend/dist를 준비한 뒤 `python deploy/release.py --step6-portable`로 build/vdi/step6-portable에 생성한다. 아래 과거 세 패키지 검증 결과는 0.1.0 기록이다. 검증판은 별도 경로에 풀고 `start.bat -Mock`으로 시작한다. 실제 사내 연동과 메일 발송은 시험하지 않는다.
 

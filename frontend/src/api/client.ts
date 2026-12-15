@@ -2,7 +2,7 @@ const baseUrl = '/api/v1'
 
 export async function request<T = unknown>(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(path === '/health' ? 5000
-    : path.startsWith('/integration/') ? 220000
+    : ['/integration/', '/sync/', '/rc2/'].some(prefix=>path.startsWith(prefix)) ? 220000
       : path.startsWith('/hr/') ? 130000 : 30000)
   const multipart = data instanceof FormData
   const response = await fetch(baseUrl + path, {

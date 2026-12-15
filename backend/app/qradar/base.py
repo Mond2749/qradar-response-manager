@@ -7,6 +7,7 @@ from typing import Literal
 class QueryResult:
     rows: tuple[dict[str, object], ...] = ()
     state: Literal["complete", "partial", "failed", "timeout"] = "complete"
+    total: int | None = None
 
 
 class QRadarClient(ABC):

@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from ...catalog import Name
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/employees", tags=["가상 임직원 명단"])
 def employees(db: DB):
     directory = Directory(db)
     return [
-        {"id": r.id, "department": r.department, "position": r.position, "user_id": r.user_id, "user_name": r.user_name, "email": r.email,
+        {"id": r.id, "department": r.department, "user_id": r.user_id, "user_name": r.user_name, "email": r.email,
          "status": directory.resolve(r.user_id, r.user_name)[1]} for r in directory.rows
     ]
 
@@ -55,10 +55,16 @@ def import_roster(db: DB, file: UploadFile, user_id: Annotated[str, Form()],
 
 class EmployeeInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_legacy_position(cls, data):
+        if isinstance(data, dict):
+            return {k:v for k,v in data.items() if k != "position"}
+        return data
+
     user_id: Name
     user_name: Name
     department: str = Field("", max_length=150)
-    position: str = Field("", max_length=150)
     email: str = Field("", max_length=254)
 
 
